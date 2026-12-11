@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Per-user installer (no administrator rights). Build with installer\build.ps1.
+  Never change UpgradeCode: it is how a newer MSI replaces an older install.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="openmad-rs"
+           Manufacturer="openmad-rs"
+           Version="$(var.Version)"
+           UpgradeCode="7d0f3b52-9a1e-4c68-8f4d-2b6a1c5e9d37"
+           Scope="perUser">
+
+    <SummaryInformation Description="Configurator for Madlions HE keyboards" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of openmad-rs is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon.ico" SourceFile="assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="openmad-rs" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="openmad-rs">
+      <Component Id="App" Directory="INSTALLFOLDER" Guid="b4a9c1e8-52d3-4f7a-9c0b-6e1d8a2f4b73">
+        <File Id="AppExe" Source="target\release\openmad-rs.exe" />
+        <File Id="Readme" Source="README.md" />
+        <RegistryValue Root="HKCU" Key="Software\openmad-rs" Name="InstallDir"
+                       Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="openmad-rs"
+                  Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveUserPrograms" Directory="UserPrograms" On="uninstall" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>

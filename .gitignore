@@ -1,0 +1,12 @@
+# Only the app itself belongs in this repository.
+/*
+!/.gitignore
+!/.cargo/
+!/assets/
+!/installer/
+!/src/
+!/Cargo.toml
+!/Cargo.lock
+!/LICENSE
+!/README.md
+!/version.ini

@@ -1,0 +1,1600 @@
+use egui::{Color32, RichText, Stroke};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use crate::backup::{
+    apply_restore, emergency_backup, plan_restore, save_backup_to_dir,
+};
+use crate::device::{Mad68, OpenOptions, RapidTrigger};
+use crate::devices;
+use crate::features::{AdvancedKey, DeadBand, Dks, KeyboardFeature, LightInfo, TapDance};
+use crate::paths::{
+    backups_dir, led_gain_path, profile_dir, reports_dir, settings_path, switcher_config_path,
+    unlocked_boards_path,
+};
+use crate::profile::{
+    available_profiles, default_profile, fit_key_colors, safe_profile_name, PerformanceSettings,
+    Profile, TriggerRule,
+};
+use crate::protocol::{get_led_gain, save_led_gain, set_led_gain, Cmd, FlashOp, BRIGHTNESS_MAX, DEFAULT_LED_CHANNEL_GAIN};
+use crate::sampler::{
+    build_and_save_diagnostic_report, device_identity, keymap_overview, read_full_config,
+    read_onboard, write_onboard, DeviceIdentity, FullConfig, KeymapOverview, OnboardState,
+    Sampler, Snapshot,
+};
+use crate::settings::{set_start_at_login, AppSettings};
+use crate::switcher::{
+    list_windowed_processes, reconcile_rules, sync_rule_for, switcher_references, Switcher,
+    SwitcherConfig,
+};
+use crate::tray::{self, TrayAction, TrayController, TrayService, WindowRequest};
+use crate::ui::home::{draw_home, HomeAction};
+use crate::ui::keyboard::build_layout;
+use crate::ui::modals::{draw_modal, ModalAction};
+use crate::ui::picker::PickCategory;
+use crate::ui::shell::page_title;
+use crate::ui::state::{
+    AdvEdit, AdvSlotPick, AdvSubtab, AppTriggerDraft, AsyncEvent, ConfirmPurpose, HudView,
+    LightingDraft, MacroDraft, ModalState, PerfDraft, PerfSubtab, ProfileSummary, Screen,
+    SharedViewRefs, Tab, TextPromptPurpose, TravelGaugeState, TypedConfirmPurpose,
+};
+use crate::ui::tabs::{
+    advanced_key, app_trigger, keymap, lighting, macros, other_settings, performance, TabAction,
+};
+use crate::ui::theme::{apply_theme, heading, ToastQueue, INK_2, WARN};
+
+const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
+
+pub struct OpenMadApp {
+    pub profile_dir: PathBuf,
+    pub sampler: Arc<Sampler>,
+    pub switcher: Arc<Switcher>,
+    pub has_tray: bool,
+    pub window_rx: mpsc::Receiver<WindowRequest>,
+    pub async_tx: mpsc::Sender<AsyncEvent>,
+    pub async_rx: mpsc::Receiver<AsyncEvent>,
+    pub no_tray: bool,
+    pub allow_exit: bool,
+
+    pub screen: Screen,
+    pub hud_view: HudView,
+    pub tab: Tab,
+    pub tab_before_macros: Tab,
+    pub perf_subtab: PerfSubtab,
+    pub adv_subtab: AdvSubtab,
+    pub pick_cat: PickCategory,
+    pub hide_lighting: bool,
+    pub close_to_tray: bool,
+
+    pub icon_tex: Option<egui::TextureHandle>,
+
+    pub identity: DeviceIdentity,
+    pub last_identity_check: Instant,
+    pub config: Option<FullConfig>,
+    pub snapshot: Snapshot,
+    pub onboard: OnboardState,
+    pub km_overview: Option<KeymapOverview>,
+    pub layout_guessed: bool,
+
+    pub profiles: Vec<ProfileSummary>,
+    pub default_profile: String,
+    pub editing_name: Option<String>,
+    pub edit_doc: Option<Profile>,
+
+    pub sel: BTreeSet<usize>,
+    pub layer: usize,
+    pub gauge: TravelGaugeState,
+    pub gauge_key: Option<usize>,
+
+    pub light_draft: LightingDraft,
+    pub perf_draft: PerfDraft,
+    pub app_trigger_draft: AppTriggerDraft,
+    pub macro_draft: MacroDraft,
+    pub adv_edit: Option<AdvEdit>,
+    pub adv_slot: Option<AdvSlotPick>,
+
+    pub diag_write_probe: bool,
+    pub diag_busy: bool,
+
+    pub modal: ModalState,
+    pub toasts: ToastQueue,
+}
+
+impl OpenMadApp {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        sampler: Arc<Sampler>,
+        switcher: Arc<Switcher>,
+        tray: Option<TrayController>,
+        tray_rx: mpsc::Receiver<TrayAction>,
+        no_tray: bool,
+        start_minimized: bool,
+    ) -> Self {
+        apply_theme(&cc.egui_ctx);
+
+        let ctx_for_sampler = cc.egui_ctx.clone();
+        sampler.set_repaint_callback(move || ctx_for_sampler.request_repaint());
+        sampler.set_window(tray::window_handle(cc));
+
+        let icon_tex = load_texture(&cc.egui_ctx, "openmad_icon", EMBEDDED_ICON_PNG);
+
+        let (async_tx, async_rx) = mpsc::channel();
+        let pdir = profile_dir();
+        let identity = device_identity();
+        let screen = if identity.present && !start_minimized {
+            Screen::Hud
+        } else {
+            Screen::Home
+        };
+
+        let (window_tx, window_rx) = mpsc::channel();
+
+        let mut app = Self {
+            profile_dir: pdir,
+            sampler,
+            switcher,
+            has_tray: false,
+            window_rx,
+            async_tx,
+            async_rx,
+            no_tray,
+            allow_exit: no_tray,
+            screen,
+            hud_view: HudView::Equipment,
+            tab: Tab::ChangeKeySetting,
+            tab_before_macros: Tab::ChangeKeySetting,
+            perf_subtab: PerfSubtab::Travel,
+            adv_subtab: AdvSubtab::Rs,
+            pick_cat: PickCategory::KeyboardKey,
+            hide_lighting: false,
+            close_to_tray: false,
+            icon_tex,
+            identity,
+            last_identity_check: Instant::now(),
+            config: None,
+            snapshot: Snapshot::default(),
+            onboard: read_onboard(),
+            km_overview: None,
+            layout_guessed: false,
+            profiles: Vec::new(),
+            default_profile: String::new(),
+            editing_name: None,
+            edit_doc: None,
+            sel: BTreeSet::new(),
+            layer: 0,
+            gauge: TravelGaugeState::default(),
+            gauge_key: None,
+            light_draft: LightingDraft::default(),
+            perf_draft: PerfDraft::default(),
+            app_trigger_draft: AppTriggerDraft::default(),
+            macro_draft: MacroDraft::default(),
+            adv_edit: None,
+            adv_slot: None,
+            diag_write_probe: false,
+            diag_busy: false,
+            modal: ModalState::None,
+            toasts: ToastQueue::default(),
+        };
+
+        if let Some(controller) = tray {
+            app.has_tray = tray::start_service(TrayService {
+                controller,
+                actions: tray_rx,
+                window: window_tx,
+                events: app.async_tx.clone(),
+                sampler: Arc::clone(&app.sampler),
+                switcher: Arc::clone(&app.switcher),
+                profile_dir: app.profile_dir.clone(),
+                hwnd: tray::window_handle(cc),
+                ctx: cc.egui_ctx.clone(),
+            });
+        }
+
+        let saved = AppSettings::load(&settings_path());
+        app.set_hide_lighting(saved.hide_lighting);
+        app.close_to_tray = saved.close_to_tray;
+        app.refresh_profiles();
+        if let Some(first) = app.profiles.first().map(|p| p.name.clone()) {
+            app.open_profile(&first, false);
+        }
+        app.reload_config();
+        app.refresh_processes();
+
+        if start_minimized && app.has_tray {
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        app
+    }
+
+    /// Applies the preference, leaving any lighting view that is now hidden.
+    fn set_hide_lighting(&mut self, hide: bool) {
+        self.hide_lighting = hide;
+        if !hide {
+            return;
+        }
+        if self.pick_cat == PickCategory::LightEffect {
+            self.pick_cat = PickCategory::KeyboardKey;
+        }
+        // The start-up tab is Remap, so only an open lighting page needs moving.
+        if self.tab == Tab::LightingSetting {
+            self.tab = Tab::Performance;
+            self.sel.clear();
+        }
+        if self.tab_before_macros == Tab::LightingSetting {
+            self.tab_before_macros = Tab::Performance;
+        }
+    }
+
+    fn refresh_profiles(&mut self) {
+        let names = available_profiles(&self.profile_dir);
+        self.profiles = names
+            .into_iter()
+            .map(|name| {
+                let has_keymap = Profile::load(&self.profile_dir.join(format!("{name}.json")))
+                    .ok()
+                    .and_then(|p| p.keymap_hex)
+                    .is_some();
+                ProfileSummary { name, has_keymap }
+            })
+            .collect();
+        self.default_profile = SwitcherConfig::load(&switcher_config_path())
+            .map(|c| c.default_profile)
+            .unwrap_or_default();
+        self.onboard = read_onboard();
+    }
+
+    pub(crate) fn refresh_processes(&mut self) {
+        self.app_trigger_draft.running_procs = list_windowed_processes();
+    }
+
+    fn reload_config(&mut self) {
+        let tx = self.async_tx.clone();
+        self.sampler.submit_async(
+            |kb| read_full_config(kb),
+            move |res| {
+                let _ = tx.send(AsyncEvent::ConfigLoaded(res));
+            },
+        );
+    }
+
+    fn refresh_keymap_overview(&mut self) {
+        let pdir = self.profile_dir.clone();
+        let name = self.editing_name.clone().unwrap_or_default();
+        let tx = self.async_tx.clone();
+        self.sampler.submit_async(
+            move |kb| keymap_overview(&pdir, kb, &name),
+            move |res| {
+                let _ = tx.send(AsyncEvent::KeymapOverview(res));
+            },
+        );
+    }
+
+    pub(crate) fn open_profile(&mut self, name: &str, apply_to_device: bool) {
+        let path = self.profile_dir.join(format!("{name}.json"));
+        let Ok(prof) = Profile::load(&path) else {
+            self.toasts.push(format!("could not open profile '{name}'"), true);
+            return;
+        };
+        self.editing_name = Some(name.to_string());
+        self.edit_doc = Some(prof.clone());
+        self.sel.clear();
+        self.layer = 0;
+        self.gauge_key = None;
+        self.sampler.set_focus(None);
+        self.adv_edit = None;
+        self.adv_slot = None;
+
+        let cols = self.config.as_ref().map(|c| c.cols).unwrap_or(15);
+        self.light_draft.sync_from_profile(&prof);
+        self.perf_draft.sync_from_profile(&prof, None, cols);
+        self.app_trigger_draft.sync_from_profile(&prof);
+
+        if apply_to_device {
+            let p_clone = prof.clone();
+            let name_s = name.to_string();
+            let sampler_ref = Arc::clone(&self.sampler);
+            let switcher_ref = Arc::clone(&self.switcher);
+            let tx = self.async_tx.clone();
+            self.sampler.submit_async(
+                move |kb| {
+                    let plan = p_clone.plan(kb, false)?;
+                    let n = plan.execute(kb, false)?;
+                    sampler_ref.set_active_profile(Some(name_s.clone()));
+                    switcher_ref.set_active_profile_hint(Some(name_s));
+                    Ok(n)
+                },
+                move |res| {
+                    if let Err(e) = res {
+                        let _ = tx.send(AsyncEvent::Toast(e, true));
+                    } else {
+                        let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                    }
+                },
+            );
+        } else {
+            self.refresh_keymap_overview();
+        }
+    }
+
+    fn save_and_apply_profile<F>(&mut self, mutator: F, apply: bool, toast_msg: Option<&str>)
+    where
+        F: FnOnce(&mut Profile, usize),
+    {
+        let Some(ref name) = self.editing_name.clone() else {
+            return;
+        };
+        let path = self.profile_dir.join(format!("{name}.json"));
+        let Ok(mut prof) = Profile::load(&path) else {
+            self.toasts.push("could not load profile from disk", true);
+            return;
+        };
+        let total_keys = self.config.as_ref().map(|c| c.total_keys).unwrap_or(75);
+        mutator(&mut prof, total_keys);
+
+        if let Err(e) = prof.save(&path) {
+            self.toasts.push(format!("failed to save profile: {e}"), true);
+            return;
+        }
+        sync_rule_for(&self.profile_dir, &switcher_config_path(), name, &prof);
+        self.switcher.reload_rules_preserve_enabled();
+        self.edit_doc = Some(prof.clone());
+
+        if !apply {
+            if let Some(msg) = toast_msg {
+                self.toasts.push(msg, false);
+            }
+        }
+
+        if apply {
+            let done = toast_msg.map(str::to_owned);
+            let saved_to = name.clone();
+            let name_s = name.clone();
+            let sampler_ref = Arc::clone(&self.sampler);
+            let switcher_ref = Arc::clone(&self.switcher);
+            let tx = self.async_tx.clone();
+            self.sampler.submit_async(
+                move |kb| {
+                    let plan = prof.plan(kb, false)?;
+                    let n = plan.execute(kb, false)?;
+                    sampler_ref.set_active_profile(Some(name_s.clone()));
+                    switcher_ref.set_active_profile_hint(Some(name_s));
+                    Ok(n)
+                },
+                move |res| {
+                    if let Err(e) = res {
+                        let msg = format!(
+                            "Saved to profile {saved_to}, but not sent to the keyboard. {e}"
+                        );
+                        let _ = tx.send(AsyncEvent::Toast(msg, true));
+                    } else {
+                        if let Some(msg) = done {
+                            let _ = tx.send(AsyncEvent::Toast(msg, false));
+                        }
+                        let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                    }
+                },
+            );
+        } else {
+            self.refresh_profiles();
+        }
+    }
+
+    /// The tray does its own work (see `tray::TrayService`); it only asks the
+    /// window for the things that need one.
+    fn handle_window_requests(&mut self, ctx: &egui::Context) {
+        while let Ok(req) = self.window_rx.try_recv() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            match req {
+                WindowRequest::Show => self.refresh_profiles(),
+            }
+        }
+    }
+
+    fn handle_async_events(&mut self, _ctx: &egui::Context) {
+        while let Ok(ev) = self.async_rx.try_recv() {
+            match ev {
+                AsyncEvent::ConfigLoaded(Ok(cfg)) => {
+                    let (_, guessed) = build_layout(cfg.rows, cfg.cols, &cfg.populated);
+                    self.layout_guessed = guessed;
+                    let cols = cfg.cols;
+                    if let Some(ref prof) = self.edit_doc {
+                        self.perf_draft
+                            .sync_from_profile(prof, self.sel.iter().next().copied(), cols);
+                    }
+                    if self.macro_draft.steps.is_empty() && !cfg.macros.is_empty() {
+                        self.macro_draft.steps = cfg
+                            .macros
+                            .get(self.macro_draft.selected_slot)
+                            .cloned()
+                            .unwrap_or_default();
+                    }
+                    self.config = Some(cfg);
+                    self.refresh_keymap_overview();
+                }
+                AsyncEvent::ConfigLoaded(Err(e)) => {
+                    if self.screen == Screen::Hud {
+                        self.toasts.push(format!("could not read the keyboard: {e}"), true);
+                    }
+                }
+                AsyncEvent::KeymapOverview(Ok(ov)) => {
+                    self.km_overview = Some(ov);
+                }
+                AsyncEvent::KeymapOverview(Err(_)) => {}
+                AsyncEvent::DiagReportReady(res) => {
+                    self.diag_busy = false;
+                    match res {
+                        Ok(rep) => self.modal = ModalState::DiagReport(rep),
+                        Err(e) => self.toasts.push(format!("report failed: {e}"), true),
+                    }
+                }
+                AsyncEvent::BackupFinished(res) => match res {
+                    Ok(path) => {
+                        self.toasts
+                            .push(format!("backup saved to {}", path.display()), false);
+                    }
+                    Err(e) => self.toasts.push(format!("backup failed: {e}"), true),
+                },
+                AsyncEvent::RestorePlanned(res) => match res {
+                    Ok((path, json, lines, pending)) => {
+                        self.modal = ModalState::RestorePreview {
+                            path,
+                            backup_json: json,
+                            summary_lines: lines,
+                            pending_count: pending,
+                        };
+                    }
+                    Err(e) => self.toasts.push(format!("restore plan failed: {e}"), true),
+                },
+                AsyncEvent::RestoreApplied(res) => match res {
+                    Ok(msg) => {
+                        self.toasts.push(msg, false);
+                        self.modal = ModalState::None;
+                        self.reload_config();
+                    }
+                    Err(e) => self.toasts.push(format!("restore failed: {e}"), true),
+                },
+                AsyncEvent::Toast(msg, bad) => {
+                    self.toasts.push(msg, bad);
+                }
+                AsyncEvent::RefreshProfilesAndConfig => {
+                    self.refresh_profiles();
+                    self.reload_config();
+                }
+            }
+        }
+    }
+
+    fn process_tab_actions(&mut self, actions: Vec<TabAction>) {
+        for act in actions {
+            match act {
+                TabAction::Toast(msg, bad) => self.toasts.push(msg, bad),
+                TabAction::FocusKey(pos) => {
+                    self.sampler.set_focus(pos);
+                }
+                TabAction::SetKeycode {
+                    layer,
+                    row,
+                    col,
+                    keycode,
+                } => {
+                    let pdir = self.profile_dir.clone();
+                    let prof_name = self.editing_name.clone();
+                    let tx = self.async_tx.clone();
+                    self.sampler.submit_async(
+                        move |kb| {
+                            kb.write_keycode(layer as u8, row as u8, col as u8, keycode)?;
+                            if let Some(ref name) = prof_name {
+                                let p = pdir.join(format!("{name}.json"));
+                                if let Ok(mut prof) = Profile::load(&p) {
+                                    if let Ok(km) = kb.read_keymap() {
+                                        prof.keymap_hex = Some(hex::encode(km));
+                                        let _ = prof.save(&p);
+                                    }
+                                }
+                            }
+                            Ok(())
+                        },
+                        move |res| match res {
+                            Ok(()) => {
+                                let _ = tx.send(AsyncEvent::Toast("key reassigned".into(), false));
+                                let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::Toast(e, true));
+                            }
+                        },
+                    );
+                }
+                TabAction::ApplyProfileKeymap(name) => {
+                    let p = self.profile_dir.join(format!("{name}.json"));
+                    if let Ok(prof) = Profile::load(&p) {
+                        let tx = self.async_tx.clone();
+                        self.sampler.submit_async(
+                            move |kb| prof.apply_keymap(kb),
+                            move |res| match res {
+                                Ok(pkts) => {
+                                    let msg = if pkts > 0 {
+                                        "key bindings applied"
+                                    } else {
+                                        "already matching"
+                                    };
+                                    let _ = tx.send(AsyncEvent::Toast(msg.into(), false));
+                                    let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(AsyncEvent::Toast(e, true));
+                                }
+                            },
+                        );
+                    }
+                }
+                TabAction::CaptureProfileKeymap(name) => {
+                    let p = self.profile_dir.join(format!("{name}.json"));
+                    let tx = self.async_tx.clone();
+                    self.sampler.submit_async(
+                        move |kb| {
+                            let mut prof = Profile::load(&p)?;
+                            prof.keymap_hex = Some(hex::encode(kb.read_keymap()?));
+                            prof.save(&p)?;
+                            Ok(())
+                        },
+                        move |res| match res {
+                            Ok(()) => {
+                                let _ = tx.send(AsyncEvent::Toast(
+                                    format!("saved the keyboard's keys to {name}"),
+                                    false,
+                                ));
+                                let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::Toast(e, true));
+                            }
+                        },
+                    );
+                }
+                TabAction::PatchLight(li) => {
+                    let msg = format!("effect {} applied", li.effect);
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            prof.light = Some(li);
+                        },
+                        true,
+                        Some(&msg),
+                    );
+                }
+                TabAction::ApplyKeyColors { keys, rgb, light } => {
+                    let cols = self.config.as_ref().map(|c| c.cols).unwrap_or(15);
+                    let rows = self.config.as_ref().map(|c| c.rows).unwrap_or(5);
+                    let count = keys.len();
+                    let msg = format!("coloured {count} key(s)");
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            let mut fitted = fit_key_colors(
+                                prof.key_colors.as_deref().unwrap_or(&[]),
+                                rows,
+                                cols,
+                            );
+                            for idx in keys {
+                                if idx < fitted.len() {
+                                    fitted[idx] = rgb;
+                                }
+                            }
+                            prof.key_colors = Some(fitted);
+                            prof.light = Some(light);
+                        },
+                        true,
+                        Some(&msg),
+                    );
+                }
+                TabAction::SaveLightingFlash => {
+                    let tx = self.async_tx.clone();
+                    self.sampler.submit_async(
+                        |kb| kb.save_lighting(),
+                        move |res| match res {
+                            Ok(()) => {
+                                let _ = tx.send(AsyncEvent::Toast(
+                                    "lighting saved to the keyboard".into(),
+                                    false,
+                                ));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::Toast(e, true));
+                            }
+                        },
+                    );
+                }
+                TabAction::OpenColorCalibration => {
+                    let before = self
+                        .edit_doc
+                        .as_ref()
+                        .and_then(|p| p.light.clone())
+                        .unwrap_or_default();
+                    self.modal = ModalState::ColorCalibration {
+                        before_light: before,
+                        test_color: [255, 0, 0],
+                        gain: get_led_gain(),
+                        note: String::new(),
+                    };
+                }
+                TabAction::ApplyActuationAndRt {
+                    keys,
+                    act_mm,
+                    rt_enabled,
+                    rt_press_mm,
+                    rt_release_mm,
+                } => {
+                    let msg = format!("applied to {} key(s)", keys.len());
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            for (r, c) in keys {
+                                let k = crate::profile::key_str(r, c);
+                                prof.actuation.overrides_mm.insert(k.clone(), act_mm);
+                                prof.rapid_trigger.overrides.insert(
+                                    k,
+                                    crate::profile::RapidTriggerSpec {
+                                        enabled: rt_enabled,
+                                        press_mm: rt_press_mm,
+                                        release_mm: rt_release_mm,
+                                    },
+                                );
+                            }
+                        },
+                        true,
+                        Some(&msg),
+                    );
+                }
+                TabAction::OpenDeadZoneModal => {
+                    let perf = self
+                        .edit_doc
+                        .as_ref()
+                        .and_then(|p| p.performance.as_ref())
+                        .cloned()
+                        .unwrap_or_default();
+                    self.modal = ModalState::DeadZone {
+                        top_mm: perf.dead_band_top.unwrap_or(0.0),
+                        bottom_mm: perf.dead_band_bottom.unwrap_or(0.0),
+                    };
+                }
+                TabAction::RequestCalibrationStart => {
+                    self.modal = ModalState::TypedConfirm {
+                        title: "Start calibration".into(),
+                        body: "Calibration can degrade the board if interrupted.".into(),
+                        expected: "CALIBRATE".into(),
+                        input: String::new(),
+                        ok_label: "Start calibration".into(),
+                        purpose: TypedConfirmPurpose::CalibrateStart,
+                    };
+                }
+                TabAction::CalibrationFinish => {
+                    let tx = self.async_tx.clone();
+                    self.sampler.submit_async(
+                        |_kb| {
+                            let danger = Mad68::open(OpenOptions {
+                                writes: true,
+                                dangerous: true,
+                                ..Default::default()
+                            })?;
+                            danger.vendor_set(crate::protocol::Vendor::CalibrationFinish, &[])?;
+                            Ok(())
+                        },
+                        move |res| match res {
+                            Ok(()) => {
+                                let _ = tx.send(AsyncEvent::Toast("calibration finished".into(), false));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::Toast(e, true));
+                            }
+                        },
+                    );
+                }
+                TabAction::PatchPerformance(perf) => {
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            prof.performance = Some(perf);
+                        },
+                        true,
+                        Some("performance applied"),
+                    );
+                }
+                TabAction::SaveAdvancedKey(ak) => {
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            let list = prof.advanced_keys.get_or_insert_with(Vec::new);
+                            if let Some(existing) = list.iter_mut().find(|x| x.index == ak.index) {
+                                *existing = ak;
+                            } else {
+                                list.push(ak);
+                                list.sort_by_key(|x| x.index);
+                            }
+                        },
+                        true,
+                        Some("advanced key saved"),
+                    );
+                }
+                TabAction::DeleteAdvancedKey(idx) => {
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            let empty = AdvancedKey::empty(idx);
+                            let list = prof.advanced_keys.get_or_insert_with(Vec::new);
+                            if let Some(existing) = list.iter_mut().find(|x| x.index == idx) {
+                                *existing = empty;
+                            } else {
+                                list.push(empty);
+                            }
+                        },
+                        true,
+                        Some("cleared"),
+                    );
+                }
+                TabAction::SaveTapDance(td) => {
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            let list = prof.tap_dance.get_or_insert_with(Vec::new);
+                            if let Some(existing) = list.iter_mut().find(|x| x.index == td.index) {
+                                *existing = td;
+                            } else {
+                                list.push(td);
+                                list.sort_by_key(|x| x.index);
+                            }
+                        },
+                        true,
+                        Some("hold/click saved"),
+                    );
+                }
+                TabAction::DeleteTapDance(idx) => {
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            let empty = TapDance::empty(idx);
+                            let list = prof.tap_dance.get_or_insert_with(Vec::new);
+                            if let Some(existing) = list.iter_mut().find(|x| x.index == idx) {
+                                *existing = empty;
+                            } else {
+                                list.push(empty);
+                            }
+                        },
+                        true,
+                        Some("deleted"),
+                    );
+                }
+                TabAction::SaveDks(dks) => {
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            let list = prof.dks.get_or_insert_with(Vec::new);
+                            if let Some(existing) = list.iter_mut().find(|x| x.index == dks.index) {
+                                *existing = dks;
+                            } else {
+                                list.push(dks);
+                                list.sort_by_key(|x| x.index);
+                            }
+                        },
+                        true,
+                        Some("DKS saved"),
+                    );
+                }
+                TabAction::DeleteDks(idx) => {
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            let empty = Dks::empty(idx);
+                            let list = prof.dks.get_or_insert_with(Vec::new);
+                            if let Some(existing) = list.iter_mut().find(|x| x.index == idx) {
+                                *existing = empty;
+                            } else {
+                                list.push(empty);
+                            }
+                        },
+                        true,
+                        Some("deleted"),
+                    );
+                }
+                TabAction::SetDefaultProfile { name, make_default } => {
+                    let cfg_path = switcher_config_path();
+                    let mut cfg = SwitcherConfig::load(&cfg_path).unwrap_or_default();
+                    if make_default {
+                        cfg.default_profile = name.clone();
+                        let p = self.profile_dir.join(format!("{name}.json"));
+                        if let Ok(mut prof) = Profile::load(&p) {
+                            prof.set_triggers(Vec::new());
+                            let _ = prof.save(&p);
+                            self.edit_doc = Some(prof.clone());
+                            self.app_trigger_draft.sync_from_profile(&prof);
+                        }
+                        cfg.rules.retain(|r| r.profile != name);
+                    } else if cfg.default_profile == name {
+                        cfg.default_profile.clear();
+                    }
+                    let _ = cfg.save(&cfg_path);
+                    self.switcher.reload_rules_preserve_enabled();
+                    self.refresh_profiles();
+                    self.toasts.push(
+                        if make_default {
+                            format!("{name} is now the default profile")
+                        } else {
+                            format!("{name} is no longer the default")
+                        },
+                        false,
+                    );
+                }
+                TabAction::SaveTriggers(rules) => {
+                    self.save_and_apply_profile(
+                        move |prof, _| {
+                            prof.set_triggers(rules);
+                        },
+                        false,
+                        None,
+                    );
+                }
+                TabAction::RefreshProcesses => {
+                    self.refresh_processes();
+                }
+                TabAction::BrowseExe => {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Pick the game or app executable")
+                        .add_filter("Executables", &["exe"])
+                        .add_filter("All files", &["*"])
+                        .pick_file()
+                    {
+                        if let Some(fname) = path.file_name().and_then(|s| s.to_str()) {
+                            let idx = self
+                                .app_trigger_draft
+                                .focused_row
+                                .min(self.app_trigger_draft.rows.len().saturating_sub(1));
+                            if let Some(row) = self.app_trigger_draft.rows.get_mut(idx) {
+                                row.exe = fname.to_string();
+                            }
+                        }
+                    }
+                }
+                TabAction::GenerateDiagReport { write_probe } => {
+                    self.diag_busy = true;
+                    let rdir = reports_dir();
+                    let tx = self.async_tx.clone();
+                    self.sampler.submit_async(
+                        move |kb| build_and_save_diagnostic_report(kb, &rdir, write_probe),
+                        move |res| {
+                            let _ = tx.send(AsyncEvent::DiagReportReady(res));
+                        },
+                    );
+                }
+                TabAction::ToggleBoardUnlock(enable) => {
+                    if !enable {
+                        if let Some(ref cfg) = self.config {
+                            devices::unlock(cfg.product_id, false);
+                            let _ = devices::save_unlocked(&unlocked_boards_path());
+                            self.toasts.push("this board is read-only again", false);
+                            self.reload_config();
+                        }
+                    } else {
+                        self.modal = ModalState::TypedConfirm {
+                            title: "Enable writing on an unconfirmed board?".into(),
+                            body: "This driver's packet offsets were confirmed on a different model. Reading is always safe. Writing may put values in the wrong place, which a factory reset can undo. Send a board report first if you have not already.".into(),
+                            expected: "I UNDERSTAND".into(),
+                            input: String::new(),
+                            ok_label: "Enable writing".into(),
+                            purpose: TypedConfirmPurpose::UnlockBoard,
+                        };
+                    }
+                }
+                TabAction::ExportProfile(name) => {
+                    self.export_single_profile(&name);
+                }
+                TabAction::TakeBackup => {
+                    let bdir = backups_dir();
+                    let tx = self.async_tx.clone();
+                    self.sampler.submit_async(
+                        move |kb| save_backup_to_dir(kb, &bdir),
+                        move |res| {
+                            let _ = tx.send(AsyncEvent::BackupFinished(res));
+                        },
+                    );
+                }
+                TabAction::RestoreFromBackupFile => {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Pick a backup JSON file to inspect / restore")
+                        .add_filter("Backup JSON", &["json"])
+                        .pick_file()
+                    {
+                        if let Ok(raw) = std::fs::read_to_string(&path) {
+                            let stripped = raw.trim_start_matches('\u{feff}');
+                            match serde_json::from_str::<serde_json::Value>(stripped) {
+                                Ok(json) => {
+                                    let tx = self.async_tx.clone();
+                                    self.sampler.submit_async(
+                                        move |kb| {
+                                            let serial = kb.info.serial_number.as_deref();
+                                            let bk_serial = json
+                                                .get("device")
+                                                .and_then(|d| d.get("serial"))
+                                                .and_then(|s| s.as_str());
+                                            if serial != bk_serial {
+                                                return Err(format!(
+                                                    "connected device serial {:?} does not match backup serial {:?}",
+                                                    serial, bk_serial
+                                                ));
+                                            }
+                                            let ch = plan_restore(kb, &json)?;
+                                            let total = ch.total();
+                                            let mut lines = Vec::new();
+                                            lines.push(format!(
+                                                "keymap: {}",
+                                                if ch.keymap.is_some() { "differs (will write)" } else { "matches" }
+                                            ));
+                                            lines.push(format!(
+                                                "macros: {}",
+                                                if ch.macros.is_some() { "differs (will write)" } else { "matches" }
+                                            ));
+                                            lines.push(format!("actuation keys to write: {}", ch.actuation.len()));
+                                            lines.push(format!("rapid trigger keys to write: {}", ch.rapid_trigger.len()));
+                                            lines.push(format!("advanced keys to write: {}", ch.advanced_keys.len()));
+                                            lines.push(format!("dks entries to write: {}", ch.dks.len()));
+                                            Ok((path, json, lines, total))
+                                        },
+                                        move |res| {
+                                            let _ = tx.send(AsyncEvent::RestorePlanned(res));
+                                        },
+                                    );
+                                }
+                                Err(e) => self.toasts.push(format!("invalid JSON: {e}"), true),
+                            }
+                        }
+                    }
+                }
+                TabAction::RequestFactoryReset => {
+                    self.modal = ModalState::TypedConfirm {
+                        title: "Restore factory settings?".into(),
+                        body: "This wipes the keyboard's onboard settings. A snapshot is saved to backups/ first.".into(),
+                        expected: "ERASE".into(),
+                        input: String::new(),
+                        ok_label: "Erase & reset".into(),
+                        purpose: TypedConfirmPurpose::FactoryReset,
+                    };
+                }
+                TabAction::SaveMacroSlot { index, steps } => {
+                    let tx = self.async_tx.clone();
+                    self.sampler.submit_async(
+                        move |kb| kb.write_macro_slot(index, steps),
+                        move |res| match res {
+                            Ok(()) => {
+                                let _ = tx.send(AsyncEvent::Toast(
+                                    format!("M{} written to the keyboard", index + 1),
+                                    false,
+                                ));
+                                let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::Toast(e, true));
+                            }
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn process_modal_action(&mut self, act: ModalAction) {
+        match act {
+            ModalAction::None => {}
+            ModalAction::Close => self.modal = ModalState::None,
+            ModalAction::SaveSettings {
+                start_at_login,
+                hide_lighting,
+                close_to_tray,
+            } => {
+                self.set_hide_lighting(hide_lighting);
+                self.close_to_tray = close_to_tray;
+                let actual_login = set_start_at_login(start_at_login);
+                let st = AppSettings {
+                    start_at_login: actual_login,
+                    hide_lighting,
+                    close_to_tray,
+                };
+                let _ = st.save(&settings_path());
+                if let ModalState::Settings {
+                    start_at_login: ref mut s,
+                    ..
+                } = self.modal
+                {
+                    *s = actual_login;
+                }
+                self.toasts.push("settings saved", false);
+            }
+            ModalAction::ExportAllProfiles => {
+                self.export_all_profiles();
+            }
+            ModalAction::ImportProfiles => {
+                self.import_profiles();
+            }
+            ModalAction::CalPush { gain, preview } => {
+                set_led_gain(gain);
+                self.sampler.submit_async(
+                    move |kb| {
+                        kb.write_light_info(&LightInfo {
+                            effect: 1,
+                            speed: 0,
+                            r: preview[0],
+                            g: preview[1],
+                            b: preview[2],
+                            brightness: BRIGHTNESS_MAX,
+                        })?;
+                        let total = kb.total_keys();
+                        kb.write_all_key_colors(&vec![preview; total])?;
+                        Ok(())
+                    },
+                    |_| {},
+                );
+            }
+            ModalAction::CalSave(gain) => {
+                if save_led_gain(&led_gain_path(), gain).is_ok() {
+                    self.toasts.push("calibration saved", false);
+                }
+            }
+            ModalAction::CalReset => {
+                set_led_gain(DEFAULT_LED_CHANNEL_GAIN);
+                self.toasts.push("calibration reset to default", false);
+            }
+            ModalAction::CalClose(before) => {
+                self.modal = ModalState::None;
+                self.save_and_apply_profile(
+                    move |prof, _| {
+                        prof.light = Some(before);
+                    },
+                    true,
+                    None,
+                );
+            }
+            ModalAction::SaveDeadZone { top_mm, bottom_mm } => {
+                self.modal = ModalState::None;
+                self.save_and_apply_profile(
+                    move |prof, _| {
+                        let p = prof.performance.get_or_insert_with(PerformanceSettings::default);
+                        p.dead_band_top = Some(top_mm);
+                        p.dead_band_bottom = Some(bottom_mm);
+                    },
+                    true,
+                    Some("dead zone applied"),
+                );
+            }
+            ModalAction::PromptSubmit { purpose, value } => {
+                self.modal = ModalState::None;
+                match purpose {
+                    TextPromptPurpose::NewProfile => match safe_profile_name(&value) {
+                        Ok(name) => {
+                            let dest = self.profile_dir.join(format!("{name}.json"));
+                            if dest.exists() {
+                                self.toasts
+                                    .push(format!("profile '{name}' already exists"), true);
+                            } else {
+                                let prof = default_profile(&name);
+                                if prof.save(&dest).is_ok() {
+                                    self.toasts.push(format!("created {name}"), false);
+                                    self.refresh_profiles();
+                                    self.open_profile(&name, true);
+                                }
+                            }
+                        }
+                        Err(e) => self.toasts.push(e, true),
+                    },
+                    TextPromptPurpose::RenameProfile(old) => match safe_profile_name(&value) {
+                        Ok(new_name) if new_name != old => {
+                            let src = self.profile_dir.join(format!("{old}.json"));
+                            let dst = self.profile_dir.join(format!("{new_name}.json"));
+                            if dst.exists() {
+                                self.toasts
+                                    .push(format!("profile '{new_name}' already exists"), true);
+                            } else if let Ok(mut prof) = Profile::load(&src) {
+                                prof.name = new_name.clone();
+                                if prof.save(&dst).is_ok() {
+                                    let _ = std::fs::remove_file(&src);
+                                    if self.editing_name.as_deref() == Some(&old) {
+                                        self.editing_name = Some(new_name.clone());
+                                        self.edit_doc = Some(prof);
+                                    }
+                                    self.refresh_profiles();
+                                    self.toasts.push(format!("renamed to {new_name}"), false);
+                                }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => self.toasts.push(e, true),
+                    },
+                    TextPromptPurpose::DuplicateProfile(old) => match safe_profile_name(&value) {
+                        Ok(new_name) => {
+                            let src = self.profile_dir.join(format!("{old}.json"));
+                            let dst = self.profile_dir.join(format!("{new_name}.json"));
+                            if dst.exists() {
+                                self.toasts
+                                    .push(format!("profile '{new_name}' already exists"), true);
+                            } else if let Ok(mut prof) = Profile::load(&src) {
+                                prof.name = new_name.clone();
+                                prof.set_triggers(Vec::new());
+                                if prof.save(&dst).is_ok() {
+                                    self.refresh_profiles();
+                                    self.toasts.push(format!("created {new_name}"), false);
+                                }
+                            }
+                        }
+                        Err(e) => self.toasts.push(e, true),
+                    },
+                }
+            }
+            ModalAction::ConfirmAccept(purpose) => {
+                self.modal = ModalState::None;
+                match purpose {
+                    ConfirmPurpose::DeleteProfile(name) => {
+                        let dest = self.profile_dir.join(format!("{name}.json"));
+                        let refs = switcher_references(&switcher_config_path(), &name);
+                        if std::fs::remove_file(&dest).is_ok() {
+                            if self.editing_name.as_deref() == Some(&name) {
+                                self.editing_name = None;
+                                self.edit_doc = None;
+                            }
+                            self.refresh_profiles();
+                            let msg = if refs.is_empty() {
+                                format!("deleted {name}")
+                            } else {
+                                format!("deleted {name} (was referenced by: {})", refs.join(", "))
+                            };
+                            self.toasts.push(msg, false);
+                        }
+                    }
+                    ConfirmPurpose::SaveOnboard(name) => {
+                        let p = self.profile_dir.join(format!("{name}.json"));
+                        if let Ok(prof) = Profile::load(&p) {
+                            let samp = Arc::clone(&self.sampler);
+                            let tx = self.async_tx.clone();
+                            self.toasts.push("writing to the keyboard...", false);
+                            self.sampler.submit_async(
+                                move |kb| {
+                                    let plan = prof.plan(kb, true)?;
+                                    if plan.is_empty() {
+                                        kb.commit_to_flash()?;
+                                    } else {
+                                        plan.execute(kb, true)?;
+                                    }
+                                    samp.set_active_profile(Some(name.clone()));
+                                    write_onboard(&name);
+                                    Ok(name)
+                                },
+                                move |res| match res {
+                                    Ok(n) => {
+                                        let _ = tx.send(AsyncEvent::Toast(
+                                            format!("{n} saved to the keyboard"),
+                                            false,
+                                        ));
+                                        let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                                    }
+                                    Err(e) => {
+                                        let _ = tx.send(AsyncEvent::Toast(e, true));
+                                    }
+                                },
+                            );
+                        }
+                    }
+                    ConfirmPurpose::DeleteAdvBinding => {}
+                }
+            }
+            ModalAction::TypedConfirmAccept(purpose) => {
+                self.modal = ModalState::None;
+                match purpose {
+                    TypedConfirmPurpose::CalibrateStart => {
+                        let tx = self.async_tx.clone();
+                        self.sampler.submit_async(
+                            |_kb| {
+                                let danger = Mad68::open(OpenOptions {
+                                    writes: true,
+                                    dangerous: true,
+                                    ..Default::default()
+                                })?;
+                                danger.vendor_set(crate::protocol::Vendor::CalibrationStart, &[])?;
+                                Ok(())
+                            },
+                            move |res| match res {
+                                Ok(()) => {
+                                    let _ = tx.send(AsyncEvent::Toast(
+                                        "calibration started - press every key fully, then Finish"
+                                            .into(),
+                                        false,
+                                    ));
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(AsyncEvent::Toast(e, true));
+                                }
+                            },
+                        );
+                    }
+                    TypedConfirmPurpose::UnlockBoard => {
+                        let pid = self
+                            .config
+                            .as_ref()
+                            .map(|c| c.product_id)
+                            .unwrap_or(self.identity.product_id);
+                        if pid != 0 {
+                            devices::unlock(pid, true);
+                            let _ = devices::save_unlocked(&unlocked_boards_path());
+                            self.toasts.push("writing enabled on this board", false);
+                            self.reload_config();
+                        }
+                    }
+                    TypedConfirmPurpose::FactoryReset => {
+                        let bdir = backups_dir();
+                        let tx = self.async_tx.clone();
+                        self.sampler.submit_async(
+                            move |kb| {
+                                let backup = emergency_backup(kb, &bdir)?;
+                                let danger = Mad68::open(OpenOptions {
+                                    writes: true,
+                                    dangerous: true,
+                                    ..Default::default()
+                                })?;
+                                danger.cmd(Cmd::EepromReset, &[])?;
+                                Ok(backup)
+                            },
+                            move |res| match res {
+                                Ok(path) => {
+                                    let _ = tx.send(AsyncEvent::Toast(
+                                        format!(
+                                            "factory reset done - snapshot in {}",
+                                            path.display()
+                                        ),
+                                        false,
+                                    ));
+                                    let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(AsyncEvent::Toast(e, true));
+                                }
+                            },
+                        );
+                    }
+                }
+            }
+            ModalAction::ApplyBackupRestore(_path, json) => {
+                let tx = self.async_tx.clone();
+                self.sampler.submit_async(
+                    move |kb| {
+                        let ch = plan_restore(kb, &json)?;
+                        apply_restore(kb, &ch)?;
+                        Ok("backup restored to keyboard".to_string())
+                    },
+                    move |res| {
+                        let _ = tx.send(AsyncEvent::RestoreApplied(res));
+                    },
+                );
+            }
+        }
+    }
+
+    fn export_single_profile(&mut self, name: &str) {
+        let src = self.profile_dir.join(format!("{name}.json"));
+        let Ok(raw) = std::fs::read_to_string(&src) else {
+            self.toasts.push("could not read profile", true);
+            return;
+        };
+        if let Some(dest) = rfd::FileDialog::new()
+            .set_title("Export profile")
+            .set_file_name(format!("{name}.json"))
+            .add_filter("Profile files", &["json"])
+            .save_file()
+        {
+            match std::fs::write(&dest, raw) {
+                Ok(()) => self.toasts.push(format!("exported {name}"), false),
+                Err(e) => self.toasts.push(format!("export failed: {e}"), true),
+            }
+        }
+    }
+
+    fn export_all_profiles(&mut self) {
+        let mut profiles_json = Vec::new();
+        for p in &self.profiles {
+            let path = self.profile_dir.join(format!("{}.json", p.name));
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                let stripped = raw.trim_start_matches('\u{feff}');
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(stripped) {
+                    profiles_json.push(v);
+                }
+            }
+        }
+        let bundle = serde_json::json!({
+            "kind": "mad68-profile-bundle",
+            "exported": chrono::Local::now().to_rfc3339(),
+            "profiles": profiles_json,
+        });
+        if let Some(dest) = rfd::FileDialog::new()
+            .set_title("Export all profiles")
+            .set_file_name("mad68-profiles.json")
+            .add_filter("Profile files", &["json"])
+            .save_file()
+        {
+            if let Ok(text) = serde_json::to_string_pretty(&bundle) {
+                match std::fs::write(&dest, text) {
+                    Ok(()) => self
+                        .toasts
+                        .push(format!("exported {} profile(s)", self.profiles.len()), false),
+                    Err(e) => self.toasts.push(format!("export failed: {e}"), true),
+                }
+            }
+        }
+    }
+
+    pub(crate) fn import_profiles(&mut self) {
+        let Some(src) = rfd::FileDialog::new()
+            .set_title("Import profile")
+            .add_filter("Profile files", &["json"])
+            .add_filter("All files", &["*"])
+            .pick_file()
+        else {
+            return;
+        };
+        let Ok(raw) = std::fs::read_to_string(&src) else {
+            self.toasts.push("could not read file", true);
+            return;
+        };
+        let stripped = raw.trim_start_matches('\u{feff}');
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(stripped) else {
+            self.toasts.push("invalid JSON file", true);
+            return;
+        };
+        let docs: Vec<serde_json::Value> = if val.get("kind").and_then(|k| k.as_str())
+            == Some("mad68-profile-bundle")
+        {
+            val.get("profiles")
+                .and_then(|p| p.as_array())
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            vec![val]
+        };
+
+        let mut imported = Vec::new();
+        let mut skipped = Vec::new();
+        for doc in docs {
+            let raw_name = doc.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            let Ok(mut name) = safe_profile_name(raw_name) else {
+                skipped.push(raw_name.chars().take(40).collect::<String>());
+                continue;
+            };
+            let Ok(mut prof) = serde_json::from_value::<Profile>(doc) else {
+                skipped.push(name);
+                continue;
+            };
+            let mut dest = self.profile_dir.join(format!("{name}.json"));
+            if dest.exists() {
+                let stem = name.clone();
+                let mut n = 2;
+                while self.profile_dir.join(format!("{stem} ({n}).json")).exists() {
+                    n += 1;
+                }
+                name = format!("{stem} ({n})");
+                prof.name = name.clone();
+                dest = self.profile_dir.join(format!("{name}.json"));
+            }
+            prof.triggers = None;
+            prof.trigger_exe = None;
+            prof.trigger_title = None;
+            if prof.save(&dest).is_ok() {
+                imported.push(name);
+            } else {
+                skipped.push(name);
+            }
+        }
+
+        if !skipped.is_empty() {
+            self.toasts
+                .push(format!("skipped: {}", skipped.join(", ")), true);
+        }
+        if let Some(first) = imported.first().cloned() {
+            self.toasts
+                .push(format!("imported {}", imported.join(", ")), false);
+            self.refresh_profiles();
+            self.open_profile(&first, true);
+        }
+        let _ = reconcile_rules(&self.profile_dir, &switcher_config_path());
+    }
+}
+
+impl eframe::App for OpenMadApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.snapshot = self.sampler.snapshot();
+        self.handle_window_requests(ctx);
+        self.handle_async_events(ctx);
+
+        // Closing the window quits, unless the user chose to keep running in the tray.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
+            if self.close_to_tray && self.has_tray {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            } else {
+                // Take the icon down now so it does not linger in the tray.
+                tray::hide_icon();
+                self.sampler.stop();
+            }
+        }
+
+        // Only pages that draw the board with live travel need it sampled.
+        self.sampler.set_live_view(
+            self.screen == Screen::Hud
+                && self.hud_view == HudView::Equipment
+                && self.tab != Tab::AppTrigger,
+        );
+
+        // Periodic device identity refresh on Home screen
+        if self.screen == Screen::Home {
+            ctx.request_repaint_after(Duration::from_secs(3));
+        }
+        if self.screen == Screen::Home && self.last_identity_check.elapsed() >= Duration::from_secs(3)
+        {
+            self.identity = device_identity();
+            self.last_identity_check = Instant::now();
+        }
+
+        if self.screen == Screen::Home {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                match draw_home(ui, &self.identity) {
+                    HomeAction::OpenConfigurator => {
+                        self.screen = Screen::Hud;
+                        self.reload_config();
+                    }
+                    HomeAction::Rescan => {
+                        self.identity = device_identity();
+                        self.toasts.push("Re-scanned HID devices", false);
+                    }
+                    HomeAction::None => {}
+                }
+            });
+        } else {
+            self.draw_hud_shell(ctx);
+        }
+
+        let modal_act = draw_modal(ctx, &mut self.modal);
+        self.process_modal_action(modal_act);
+
+        self.toasts.show(ctx);
+    }
+}
+
+impl OpenMadApp {
+    fn draw_hud_shell(&mut self, ctx: &egui::Context) {
+        let mut tab_actions: Vec<TabAction> = Vec::new();
+
+        self.draw_nav_rail(ctx);
+        self.draw_profile_bar(ctx);
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            // Protocol/layout warning banner
+            let proto_mismatch = self
+                .config
+                .as_ref()
+                .is_some_and(|c| !c.protocol_version_known);
+            if proto_mismatch || self.layout_guessed {
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(251, 146, 60, 28))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(251, 146, 60, 90)))
+                    .inner_margin(egui::Margin::symmetric(16, 8))
+                    .show(ui, |ui| {
+                        if proto_mismatch {
+                            let ver = self.config.as_ref().map(|c| c.protocol_version).unwrap_or(0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Warning: This keyboard reports protocol version {ver}, different from the version this driver was built and tested against. Back up first."
+                                ))
+                                .color(WARN)
+                                .size(12.5),
+                            );
+                        }
+                        if self.layout_guessed {
+                            let rows = self.config.as_ref().map(|c| c.rows).unwrap_or(5);
+                            let cols = self.config.as_ref().map(|c| c.cols).unwrap_or(15);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Warning: Physical key arrangement is unknown here, showing a {rows} x {cols} grid. Sending a board report from Settings fixes the shape."
+                                ))
+                                .color(WARN)
+                                .size(12.5),
+                            );
+                        }
+                    });
+                ui.add_space(6.0);
+            }
+
+            ui.add_space(4.0);
+            ui.label(heading(page_title(self.hud_view, self.tab), 20.0));
+            ui.add_space(2.0);
+
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(8.0);
+                let mut shared = SharedViewRefs {
+                    config: self.config.as_ref(),
+                    snapshot: &self.snapshot,
+                    onboard: &self.onboard,
+                    edit_doc: self.edit_doc.as_ref(),
+                    editing_name: self.editing_name.as_deref(),
+                    default_profile: &self.default_profile,
+                    sel: &mut self.sel,
+                    layer: &mut self.layer,
+                    show_lighting: !self.hide_lighting,
+                };
+
+                if self.hud_view == HudView::Macros {
+                    macros::draw(ui, &mut shared, &mut self.macro_draft, &mut tab_actions);
+                } else if self.editing_name.is_none() || self.edit_doc.is_none() {
+                    ui.label(
+                        RichText::new("No profile selected. Pick one above, or press + to make a new one.")
+                            .color(INK_2),
+                    );
+                } else {
+                    match self.tab {
+                        Tab::ChangeKeySetting => keymap::draw(
+                            ui,
+                            &mut shared,
+                            self.km_overview.as_ref(),
+                            &mut self.pick_cat,
+                            &mut tab_actions,
+                        ),
+                        Tab::LightingSetting => lighting::draw(
+                            ui,
+                            &mut shared,
+                            &mut self.light_draft,
+                            &mut tab_actions,
+                        ),
+                        Tab::Performance => performance::draw(
+                            ui,
+                            &mut shared,
+                            &mut self.perf_subtab,
+                            &mut self.perf_draft,
+                            &mut self.gauge,
+                            &mut self.gauge_key,
+                            &mut tab_actions,
+                        ),
+                        Tab::AdvancedKey => advanced_key::draw(
+                            ui,
+                            &mut shared,
+                            &mut self.adv_subtab,
+                            &mut self.adv_edit,
+                            &mut self.adv_slot,
+                            &mut tab_actions,
+                        ),
+                        Tab::AppTrigger => app_trigger::draw(
+                            ui,
+                            &mut shared,
+                            &mut self.app_trigger_draft,
+                            &mut tab_actions,
+                        ),
+                        Tab::OtherSettings => other_settings::draw(
+                            ui,
+                            &mut shared,
+                            &mut self.diag_write_probe,
+                            self.diag_busy,
+                            &mut tab_actions,
+                        ),
+                    }
+                }
+                ui.add_space(24.0);
+            });
+        });
+
+        self.process_tab_actions(tab_actions);
+    }
+}
+
+fn load_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR))
+}
+
+pub fn load_window_icon() -> Option<egui::IconData> {
+    let img = image::load_from_memory(EMBEDDED_ICON_PNG).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width: w,
+        height: h,
+    })
+}

@@ -1,0 +1,1133 @@
+use hidapi::{HidApi, HidDevice};
+use serde::{Deserialize, Serialize};
+use std::ffi::CString;
+use std::time::{Duration, Instant};
+
+use crate::devices::{self, BoardSpec};
+use crate::features::{
+    decode_macro, encode_macro, split_macro_buffer, AdvancedKey, BoxLight, DeadBand, Dks,
+    KeyboardFeature, LightInfo, MacroStep, TapDance, DKS_ACTION_COUNT, DKS_ACTION_SIZE,
+};
+use crate::protocol::{
+    build, build_buffer_read, build_buffer_write, build_vendor, decode_rgb, encode_rgb,
+    keymap_size, travel_bytes, travel_from_bytes, AdvancedKeyMode, Cmd, FlashOp, Reply, SubField,
+    Vendor, ACTUATION_ENTRY_V2, BRIGHTNESS_MAX, BULK_FLASH_OP_AT, BULK_OFFSET_AT, BULK_READ_DATA_AT,
+    BULK_SIZE_AT, BULK_WRITE_DATA_AT, CUSTOM_CHANNEL, KEYCODE_SIZE, KNOWN_PROTOCOL_VERSION,
+    MAX_ACTUATION_READ, MAX_ACTUATION_WRITE, MAX_BUFFER_CHUNK, MAX_PAYLOAD, MAX_RT_READ,
+    MAX_RT_WRITE, RAPID_TRIGGER_ENTRY_V2, REPORT_SIZE, USAGE, USAGE_PAGE, VENDOR_ID,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RapidTrigger {
+    pub row: u8,
+    pub col: u8,
+    pub enabled: bool,
+    pub release_mm: f32,
+    pub press_mm: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct HidInterfaceInfo {
+    pub path: CString,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub manufacturer_string: Option<String>,
+    pub product_string: Option<String>,
+    pub serial_number: Option<String>,
+    pub release_number: u16,
+    pub interface_number: i32,
+    pub usage_page: u16,
+    pub usage: u16,
+}
+
+fn from_hidapi_info(d: &hidapi::DeviceInfo) -> HidInterfaceInfo {
+    HidInterfaceInfo {
+        path: d.path().to_owned(),
+        vendor_id: d.vendor_id(),
+        product_id: d.product_id(),
+        manufacturer_string: d.manufacturer_string().map(|s| s.to_string()),
+        product_string: d.product_string().map(|s| s.to_string()),
+        serial_number: d.serial_number().map(|s| s.to_string()),
+        release_number: d.release_number(),
+        interface_number: d.interface_number(),
+        usage_page: d.usage_page(),
+        usage: d.usage(),
+    }
+}
+
+pub fn find_interfaces() -> Result<Vec<HidInterfaceInfo>, String> {
+    let api = HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
+    let mut list: Vec<HidInterfaceInfo> = api
+        .device_list()
+        .filter(|d| d.vendor_id() == VENDOR_ID)
+        .map(from_hidapi_info)
+        .collect();
+    list.sort_by(|a, b| {
+        (a.product_id, a.interface_number, a.usage_page).cmp(&(
+            b.product_id,
+            b.interface_number,
+            b.usage_page,
+        ))
+    });
+    Ok(list)
+}
+
+pub fn in_bootloader() -> bool {
+    let Ok(api) = HidApi::new() else {
+        return false;
+    };
+    let found = api
+        .device_list()
+        .any(|d| d.vendor_id() == VENDOR_ID && devices::is_bootloader_pid(d.product_id()));
+    found
+}
+
+pub fn find_config_interface(product_id: Option<u16>) -> Result<HidInterfaceInfo, String> {
+    let api = HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
+    let mut candidates: Vec<HidInterfaceInfo> = api
+        .device_list()
+        .filter(|d| {
+            d.vendor_id() == VENDOR_ID
+                && d.usage_page() == USAGE_PAGE
+                && d.usage() == USAGE
+                && match product_id {
+                    Some(pid) => d.product_id() == pid,
+                    None => devices::is_known_pid(d.product_id()),
+                }
+        })
+        .map(from_hidapi_info)
+        .collect();
+
+    if candidates.is_empty() {
+        if in_bootloader() {
+            return Err(
+                "keyboard is in BOOTLOADER mode -- unplug and replug it to return to normal operation."
+                    .to_string(),
+            );
+        }
+        return Err(format!(
+            "no interface with usage page {:#06x} / usage {:#04x} for any known board on {:#06x}. Is the keyboard connected directly, rather than through a hub or KVM that filters HID?",
+            USAGE_PAGE, USAGE, VENDOR_ID
+        ));
+    }
+
+    candidates.sort_by(|a, b| (a.product_id, a.path.as_bytes()).cmp(&(b.product_id, b.path.as_bytes())));
+    Ok(candidates.remove(0))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct OpenOptions {
+    pub writes: bool,
+    pub dangerous: bool,
+    pub timeout_ms: i32,
+    pub product_id: Option<u16>,
+    pub allow_unverified: bool,
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        Self {
+            writes: false,
+            dangerous: false,
+            timeout_ms: 1000,
+            product_id: None,
+            allow_unverified: false,
+        }
+    }
+}
+
+pub struct Mad68 {
+    writes: bool,
+    dangerous: bool,
+    timeout_ms: i32,
+    allow_unverified: bool,
+    dev: HidDevice,
+    pub info: HidInterfaceInfo,
+    pub spec: BoardSpec,
+    protocol_version_cached: Option<u16>,
+    populated_cache: Option<Vec<bool>>,
+}
+
+impl Mad68 {
+    pub fn open(opts: OpenOptions) -> Result<Self, String> {
+        let iface = find_config_interface(opts.product_id)?;
+        let api = HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
+        let dev = api
+            .open_path(&iface.path)
+            .map_err(|e| format!("could not open HID device: {e}"))?;
+        let _ = dev.set_blocking_mode(true);
+        let pid = iface.product_id;
+        let spec = devices::describe(pid);
+        let allow_unverified = opts.allow_unverified || devices::is_unlocked(pid);
+
+        let mut kb = Self {
+            writes: opts.writes,
+            dangerous: opts.dangerous,
+            timeout_ms: opts.timeout_ms,
+            allow_unverified,
+            dev,
+            info: iface,
+            spec,
+            protocol_version_cached: None,
+            populated_cache: None,
+        };
+        kb.protocol_version_cached = kb.protocol_version().ok();
+        Ok(kb)
+    }
+
+    pub fn total_keys(&self) -> usize {
+        self.spec.total_keys()
+    }
+
+    pub fn matrix_rows(&self) -> usize {
+        self.spec.rows
+    }
+
+    pub fn matrix_cols(&self) -> usize {
+        self.spec.cols
+    }
+
+    pub fn layer_count_spec(&self) -> usize {
+        self.spec.layers
+    }
+
+    pub fn keymap_size(&self) -> usize {
+        keymap_size(self.spec.rows, self.spec.cols, self.spec.layers)
+    }
+
+    pub fn firmware_version(&self) -> Option<u16> {
+        self.protocol_version_cached
+    }
+
+    pub fn firmware_verified(&self) -> bool {
+        self.protocol_version_cached == Some(KNOWN_PROTOCOL_VERSION)
+    }
+
+    pub fn writes_allowed(&self) -> bool {
+        (self.firmware_verified() && self.spec.verified) || self.allow_unverified
+    }
+
+    pub fn key_index(&self, row: usize, col: usize) -> usize {
+        row * self.spec.cols + col
+    }
+
+    pub fn key_rowcol(&self, index: usize) -> (usize, usize) {
+        (index / self.spec.cols, index % self.spec.cols)
+    }
+
+    pub fn iter_keys(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let rows = self.spec.rows;
+        let cols = self.spec.cols;
+        (0..rows).flat_map(move |r| (0..cols).map(move |c| (r, c)))
+    }
+
+    fn check_packet(&self, packet: &[u8; REPORT_SIZE]) -> Result<(), String> {
+        let cmd = Cmd::from_u8(packet[0])
+            .ok_or_else(|| format!("refusing to send unknown command {:#04x}", packet[0]))?;
+
+        let vendor_sub = if matches!(cmd, Cmd::GetKeyboardValue | Cmd::SetKeyboardValue)
+            && packet[1] == CUSTOM_CHANNEL
+        {
+            Vendor::from_u8(packet[2])
+        } else {
+            None
+        };
+
+        if let Some(sub) = vendor_sub {
+            if sub.is_dangerous() && !self.dangerous {
+                return Err(format!(
+                    "vendor sub-command {} is destructive (calibration / reset / firmware flash) and needs dangerous=true.",
+                    sub.name()
+                ));
+            }
+        }
+
+        if cmd == Cmd::VialPrefix
+            && packet[1] == Vendor::ENTRY_OP
+            && packet[2] == Vendor::TapDanceSet as u8
+            && !self.writes
+        {
+            return Err(
+                "writing a hold/click (tap dance) binding mutates onboard memory and this handle is read-only."
+                    .to_string(),
+            );
+        }
+
+        if cmd.is_dangerous() && !self.dangerous {
+            return Err(format!(
+                "{:?} wipes onboard state or reboots to bootloader; needs dangerous=true.",
+                cmd
+            ));
+        }
+
+        if cmd.is_write()
+            && self.writes
+            && !self.allow_unverified
+            && !(self.firmware_verified() && self.spec.verified)
+        {
+            let got = self
+                .protocol_version_cached
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "no answer".to_string());
+            let why = if !self.firmware_verified() {
+                format!(
+                    "it reports protocol version {}, and this driver's packet layouts were only confirmed against version {}",
+                    got, KNOWN_PROTOCOL_VERSION
+                )
+            } else {
+                format!(
+                    "the {} has never been run against this driver -- its support is inferred from sharing a controller with a board that has",
+                    self.spec.name
+                )
+            };
+            return Err(format!(
+                "Writing is locked because {}. To unlock it, open Settings and choose Enable writing.",
+                why
+            ));
+        }
+
+        if cmd.is_write() && !self.writes {
+            return Err(format!(
+                "{:?} mutates onboard memory and this handle is read-only.",
+                cmd
+            ));
+        }
+
+        Ok(())
+    }
+
+    pub fn send(&self, packet: [u8; REPORT_SIZE]) -> Result<Reply, String> {
+        self.check_packet(&packet)?;
+
+        let mut out_buf = [0u8; REPORT_SIZE + 1];
+        out_buf[0] = 0x00;
+        out_buf[1..].copy_from_slice(&packet);
+        self.dev
+            .write(&out_buf)
+            .map_err(|e| format!("HID write failed: {e}"))?;
+
+        let want = packet[0];
+        let want_vendor: Option<(u8, Option<u8>)> = if packet[1] == CUSTOM_CHANNEL {
+            Some((packet[1], Some(packet[2])))
+        } else if want == Cmd::CustomGetValue as u8 || want == Cmd::CustomSetValue as u8 {
+            Some((packet[1], None))
+        } else {
+            None
+        };
+
+        let deadline = Instant::now() + Duration::from_millis(self.timeout_ms.max(1) as u64);
+        let mut in_buf = [0u8; REPORT_SIZE];
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remaining = (deadline - now).as_millis().min(i32::MAX as u128) as i32;
+            if remaining <= 0 {
+                break;
+            }
+            let n = self
+                .dev
+                .read_timeout(&mut in_buf, remaining)
+                .map_err(|e| format!("HID read failed: {e}"))?;
+            if n == 0 {
+                continue;
+            }
+            let mut raw = [0u8; REPORT_SIZE];
+            let copy_len = n.min(REPORT_SIZE);
+            raw[..copy_len].copy_from_slice(&in_buf[..copy_len]);
+            let reply = Reply::new(raw);
+
+            let matches = if reply.command_id() != want {
+                false
+            } else if let Some((b1, b2_opt)) = want_vendor {
+                if reply.raw[1] != b1 {
+                    false
+                } else if let Some(b2) = b2_opt {
+                    reply.raw[2] == b2
+                } else {
+                    true
+                }
+            } else {
+                true
+            };
+
+            if matches {
+                return Ok(reply);
+            }
+            if reply.is_unhandled() {
+                return Err(format!(
+                    "firmware reported command {:#04x} as unhandled (reply {:02x} {:02x} {:02x} {:02x})",
+                    want, reply.raw[0], reply.raw[1], reply.raw[2], reply.raw[3]
+                ));
+            }
+        }
+
+        let mut detail = format!("command {:#04x}", want);
+        if let Some((_, Some(sub))) = want_vendor {
+            detail.push_str(&format!(" vendor {:#04x}", sub));
+        }
+        Err(format!("timed out waiting for reply to {}", detail))
+    }
+
+    pub fn cmd(&self, cmd: Cmd, payload: &[u8]) -> Result<Reply, String> {
+        self.send(build(cmd, payload)?)
+    }
+
+    pub fn vendor(&self, cmd: Cmd, sub: Vendor, payload: &[u8]) -> Result<Reply, String> {
+        self.send(build_vendor(cmd, sub, payload)?)
+    }
+
+    pub fn vendor_get(&self, sub: Vendor, payload: &[u8]) -> Result<Reply, String> {
+        self.vendor(Cmd::GetKeyboardValue, sub, payload)
+    }
+
+    pub fn vendor_set(&self, sub: Vendor, payload: &[u8]) -> Result<Reply, String> {
+        self.vendor(Cmd::SetKeyboardValue, sub, payload)
+    }
+
+    // basic queries
+
+    pub fn protocol_version(&self) -> Result<u16, String> {
+        let r = self.cmd(Cmd::GetProtocolVersion, &[])?;
+        let p = r.payload();
+        Ok(u16::from_be_bytes([p[0], p[1]]))
+    }
+
+    pub fn layer_count(&self) -> Result<u8, String> {
+        Ok(self.cmd(Cmd::DynamicKeymapGetLayerCount, &[])?.payload()[0])
+    }
+
+    pub fn macro_count(&self) -> Result<u8, String> {
+        Ok(self.cmd(Cmd::DynamicKeymapMacroGetCount, &[])?.payload()[0])
+    }
+
+    pub fn macro_buffer_size(&self) -> Result<u16, String> {
+        let r = self.cmd(Cmd::DynamicKeymapMacroGetBufferSize, &[])?;
+        let p = r.payload();
+        Ok(u16::from_be_bytes([p[0], p[1]]))
+    }
+
+    pub fn keyboard_value(&self, value: u8) -> Result<Reply, String> {
+        self.cmd(Cmd::GetKeyboardValue, &[value])
+    }
+
+    // buffer I/O
+
+    pub fn read_buffer(&self, cmd: Cmd, size: usize, base: usize) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(size);
+        while out.len() < size {
+            let want = MAX_BUFFER_CHUNK.min(size - out.len());
+            let pkt = build_buffer_read(cmd, (base + out.len()) as u16, want as u8)?;
+            let reply = self.send(pkt)?;
+            let chunk = reply.buffer_data();
+            if chunk.is_empty() {
+                return Err(format!(
+                    "{:?} at offset {:#06x} returned no data",
+                    cmd,
+                    base + out.len()
+                ));
+            }
+            let take = want.min(chunk.len());
+            out.extend_from_slice(&chunk[..take]);
+        }
+        out.truncate(size);
+        Ok(out)
+    }
+
+    pub fn write_buffer(&self, cmd: Cmd, data: &[u8], base: usize) -> Result<(), String> {
+        for (i, chunk) in data.chunks(MAX_BUFFER_CHUNK).enumerate() {
+            let off = base + i * MAX_BUFFER_CHUNK;
+            let pkt = build_buffer_write(cmd, off as u16, chunk)?;
+            self.send(pkt)?;
+        }
+        Ok(())
+    }
+
+    // keymap
+
+    pub fn read_keymap(&self) -> Result<Vec<u8>, String> {
+        self.read_buffer(Cmd::DynamicKeymapGetBuffer, self.keymap_size(), 0)
+    }
+
+    pub fn write_keymap(&self, data: &[u8]) -> Result<(), String> {
+        let want = self.keymap_size();
+        if data.len() != want {
+            return Err(format!(
+                "keymap for the {} must be {} bytes ({} layers x {} x {} x {}), got {}",
+                self.spec.name, want, self.spec.layers, self.spec.rows, self.spec.cols, KEYCODE_SIZE, data.len()
+            ));
+        }
+        self.write_buffer(Cmd::DynamicKeymapSetBuffer, data, 0)
+    }
+
+    pub fn read_keycode(&self, layer: u8, row: u8, col: u8) -> Result<u16, String> {
+        let r = self.cmd(Cmd::DynamicKeymapGetKeycode, &[layer, row, col])?;
+        let p = r.payload();
+        Ok(u16::from_be_bytes([p[3], p[4]]))
+    }
+
+    pub fn write_keycode(&self, layer: u8, row: u8, col: u8, keycode: u16) -> Result<(), String> {
+        let [hi, lo] = keycode.to_be_bytes();
+        self.cmd(Cmd::DynamicKeymapSetKeycode, &[layer, row, col, hi, lo])?;
+        Ok(())
+    }
+
+    pub fn read_macros(&self) -> Result<Vec<u8>, String> {
+        let sz = self.macro_buffer_size()? as usize;
+        self.read_buffer(Cmd::DynamicKeymapMacroGetBuffer, sz, 0)
+    }
+
+    // HE features (single)
+
+    pub fn read_actuation_mm(&self, row: u8, col: u8) -> Result<f32, String> {
+        let r = self.vendor_get(Vendor::OneTogTh, &[row, col])?;
+        Ok(travel_from_bytes(&r.payload()[4..6]))
+    }
+
+    pub fn write_actuation_mm(&self, row: u8, col: u8, mm: f32) -> Result<(), String> {
+        let tb = travel_bytes(mm);
+        self.vendor_set(Vendor::OneTogTh, &[row, col, tb[0], tb[1]])?;
+        Ok(())
+    }
+
+    pub fn read_rapid_trigger(&self, row: u8, col: u8) -> Result<RapidTrigger, String> {
+        let r = self.vendor_get(Vendor::OneRt, &[row, col])?;
+        let p = r.payload();
+        Ok(RapidTrigger {
+            row: p[2],
+            col: p[3],
+            enabled: p[4] != 0,
+            release_mm: travel_from_bytes(&p[5..7]),
+            press_mm: travel_from_bytes(&p[7..9]),
+        })
+    }
+
+    pub fn write_rapid_trigger(&self, rt: &RapidTrigger) -> Result<(), String> {
+        let rel = travel_bytes(rt.release_mm);
+        let prs = travel_bytes(rt.press_mm);
+        self.vendor_set(
+            Vendor::OneRt,
+            &[
+                rt.row,
+                rt.col,
+                if rt.enabled { 1 } else { 0 },
+                rel[0],
+                rel[1],
+                prs[0],
+                prs[1],
+            ],
+        )?;
+        Ok(())
+    }
+
+    // HE features (bulk)
+
+    fn bulk_request(&self, sub: Vendor, offset: u16, count: u8) -> Result<[u8; REPORT_SIZE], String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = CUSTOM_CHANNEL;
+        payload[1] = sub as u8;
+        let [hi, lo] = offset.to_be_bytes();
+        payload[BULK_OFFSET_AT - 1] = hi;
+        payload[BULK_OFFSET_AT] = lo;
+        payload[BULK_SIZE_AT - 1] = count;
+        build(Cmd::GetKeyboardValue, &payload)
+    }
+
+    fn bulk_write(
+        &self,
+        sub: Vendor,
+        offset: u16,
+        count: u8,
+        data: &[u8],
+        flash_op: FlashOp,
+    ) -> Result<(), String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = CUSTOM_CHANNEL;
+        payload[1] = sub as u8;
+        let [hi, lo] = offset.to_be_bytes();
+        payload[BULK_OFFSET_AT - 1] = hi;
+        payload[BULK_OFFSET_AT] = lo;
+        payload[BULK_SIZE_AT - 1] = count;
+        payload[BULK_FLASH_OP_AT - 1] = flash_op as u8;
+        let start = BULK_WRITE_DATA_AT - 1;
+        payload[start..start + data.len()].copy_from_slice(data);
+        self.send(build(Cmd::SetKeyboardValue, &payload)?)?;
+        Ok(())
+    }
+
+    pub fn read_actuation_bulk(&self, offset: usize, count: Option<usize>) -> Result<Vec<f32>, String> {
+        let total = count.unwrap_or_else(|| self.total_keys().saturating_sub(offset));
+        let mut out = Vec::with_capacity(total);
+        while out.len() < total {
+            let want = MAX_ACTUATION_READ.min(total - out.len());
+            let pkt = self.bulk_request(Vendor::BufferTogTh, (offset + out.len()) as u16, want as u8)?;
+            let reply = self.send(pkt)?;
+            let span = want * ACTUATION_ENTRY_V2;
+            let data = &reply.raw[BULK_READ_DATA_AT..BULK_READ_DATA_AT + span];
+            for i in 0..want {
+                out.push(travel_from_bytes(&data[i * 2..i * 2 + 2]));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn read_rapid_trigger_bulk(
+        &self,
+        offset: usize,
+        count: Option<usize>,
+    ) -> Result<Vec<RapidTrigger>, String> {
+        let total = count.unwrap_or_else(|| self.total_keys().saturating_sub(offset));
+        let mut out = Vec::with_capacity(total);
+        while out.len() < total {
+            let want = MAX_RT_READ.min(total - out.len());
+            let base = offset + out.len();
+            let pkt = self.bulk_request(Vendor::BufferRt, base as u16, want as u8)?;
+            let reply = self.send(pkt)?;
+            let span = want * RAPID_TRIGGER_ENTRY_V2;
+            let data = &reply.raw[BULK_READ_DATA_AT..BULK_READ_DATA_AT + span];
+            for i in 0..want {
+                let e = &data[i * 5..i * 5 + 5];
+                let (row, col) = self.key_rowcol(base + i);
+                out.push(RapidTrigger {
+                    row: row as u8,
+                    col: col as u8,
+                    enabled: e[0] != 0,
+                    release_mm: travel_from_bytes(&e[1..3]),
+                    press_mm: travel_from_bytes(&e[3..5]),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn write_actuation_bulk(
+        &self,
+        values: &[f32],
+        offset: usize,
+        flash_op: FlashOp,
+    ) -> Result<usize, String> {
+        let mut packets = 0;
+        let mut i = 0;
+        while i < values.len() {
+            let end = (i + MAX_ACTUATION_WRITE).min(values.len());
+            let chunk = &values[i..end];
+            let mut data = Vec::with_capacity(chunk.len() * 2);
+            for &v in chunk {
+                data.extend_from_slice(&travel_bytes(v));
+            }
+            self.bulk_write(
+                Vendor::BufferTogTh,
+                (offset + i) as u16,
+                chunk.len() as u8,
+                &data,
+                flash_op,
+            )?;
+            packets += 1;
+            i = end;
+        }
+        Ok(packets)
+    }
+
+    pub fn write_rapid_trigger_bulk(
+        &self,
+        specs: &[RapidTrigger],
+        offset: usize,
+        flash_op: FlashOp,
+    ) -> Result<usize, String> {
+        let mut packets = 0;
+        let mut i = 0;
+        while i < specs.len() {
+            let end = (i + MAX_RT_WRITE).min(specs.len());
+            let chunk = &specs[i..end];
+            let mut data = Vec::with_capacity(chunk.len() * 5);
+            for rt in chunk {
+                data.push(if rt.enabled { 1 } else { 0 });
+                data.extend_from_slice(&travel_bytes(rt.release_mm));
+                data.extend_from_slice(&travel_bytes(rt.press_mm));
+            }
+            self.bulk_write(
+                Vendor::BufferRt,
+                (offset + i) as u16,
+                chunk.len() as u8,
+                &data,
+                flash_op,
+            )?;
+            packets += 1;
+            i = end;
+        }
+        Ok(packets)
+    }
+
+    // telemetry
+
+    const TELEMETRY_ENTRY: usize = 2;
+    const MAX_TELEMETRY_READ: usize = (REPORT_SIZE - BULK_READ_DATA_AT) / Self::TELEMETRY_ENTRY; // 12
+
+    fn read_u16_bulk(&self, sub: Vendor, count: usize, offset: usize) -> Result<Vec<u16>, String> {
+        let mut out = Vec::with_capacity(count);
+        while out.len() < count {
+            let want = Self::MAX_TELEMETRY_READ.min(count - out.len());
+            let mut last_err = String::new();
+            let mut reply_opt = None;
+            for _attempt in 0..3 {
+                let pkt = self.bulk_request(sub, (offset + out.len()) as u16, want as u8)?;
+                match self.send(pkt) {
+                    Ok(r) => {
+                        reply_opt = Some(r);
+                        break;
+                    }
+                    Err(e) => last_err = e,
+                }
+            }
+            let reply = reply_opt.ok_or(last_err)?;
+            let span = want * Self::TELEMETRY_ENTRY;
+            let data = &reply.raw[BULK_READ_DATA_AT..BULK_READ_DATA_AT + span];
+            for i in 0..want {
+                out.push(u16::from_be_bytes([data[i * 2], data[i * 2 + 1]]));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn read_adc_raw(&self) -> Result<Vec<u16>, String> {
+        self.read_u16_bulk(Vendor::RealtimeAdcAxleBuffer, self.total_keys(), 0)
+    }
+
+    pub fn read_trip_raw(&self) -> Result<Vec<u16>, String> {
+        self.read_u16_bulk(Vendor::RealtimeTripAxleBuffer, self.total_keys(), 0)
+    }
+
+    pub fn read_trip_mm(&self, row: u8, col: u8) -> Result<f32, String> {
+        let r = self.vendor_get(Vendor::RealtimeTripAxle, &[row, col])?;
+        let p = r.payload();
+        let raw = u16::from_be_bytes([p[4], p[5]]);
+        Ok(((raw as f32 * 0.01) * 100.0).round() / 100.0)
+    }
+
+    pub fn read_calibration_status(&self) -> Result<Vec<u8>, String> {
+        let total = self.total_keys();
+        let mut out = Vec::with_capacity(total);
+        let per_packet = REPORT_SIZE - BULK_READ_DATA_AT;
+        while out.len() < total {
+            let want = per_packet.min(total - out.len());
+            let pkt = self.bulk_request(Vendor::Calibration, out.len() as u16, want as u8)?;
+            let reply = self.send(pkt)?;
+            out.extend_from_slice(&reply.raw[BULK_READ_DATA_AT..BULK_READ_DATA_AT + want]);
+        }
+        out.truncate(total);
+        Ok(out)
+    }
+
+    pub fn populated_mask(&mut self) -> Vec<bool> {
+        if let Some(ref mask) = self.populated_cache {
+            return mask.clone();
+        }
+        let mask: Vec<bool> = match self.read_calibration_status() {
+            Ok(v) => v.into_iter().map(|b| b != 0).collect(),
+            Err(_) => vec![true; self.total_keys()],
+        };
+        // Some firmware (the MAD68 HE, 0x1057) answers with all zeros. That is
+        // no information, not "no switches": taken literally it draws a grid
+        // and skips every key when diffing colours.
+        let mask = if mask.iter().any(|&b| b) {
+            mask
+        } else {
+            crate::ui::keyboard::layout_mask(self.spec.rows, self.spec.cols)
+        };
+        self.populated_cache = Some(mask.clone());
+        mask
+    }
+
+    // DKS
+
+    pub fn read_dks(&self, index: u8) -> Result<Dks, String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = CUSTOM_CHANNEL;
+        payload[1] = Vendor::Dks as u8;
+        payload[4] = SubField::Get as u8;
+        payload[5] = index;
+        let reply = self.send(build(Cmd::GetKeyboardValue, &payload)?)?;
+        let body = &reply.raw[7..7 + DKS_ACTION_COUNT * DKS_ACTION_SIZE];
+        Ok(Dks::from_bytes(index, body))
+    }
+
+    pub fn write_dks(&self, dks: &Dks) -> Result<(), String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = CUSTOM_CHANNEL;
+        payload[1] = Vendor::Dks as u8;
+        payload[4] = SubField::Set as u8;
+        payload[5] = dks.index;
+        let body = dks.to_bytes();
+        payload[6..6 + body.len()].copy_from_slice(&body);
+        self.send(build(Cmd::SetKeyboardValue, &payload)?)?;
+        Ok(())
+    }
+
+    // Tap dance (MT)
+
+    pub fn read_tap_dance(&self, index: u8) -> Result<TapDance, String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = Vendor::ENTRY_OP;
+        payload[1] = Vendor::TapDanceGet as u8;
+        payload[2] = index;
+        let r = self.send(build(Cmd::VialPrefix, &payload)?)?;
+        let raw = &r.raw;
+        Ok(TapDance {
+            index: raw[3],
+            tap: u16::from_be_bytes([raw[4], raw[5]]),
+            hold: u16::from_be_bytes([raw[6], raw[7]]),
+            timer_ms: u16::from_be_bytes([raw[8], raw[9]]),
+        })
+    }
+
+    pub fn write_tap_dance(&self, td: &TapDance) -> Result<(), String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = Vendor::ENTRY_OP;
+        payload[1] = Vendor::TapDanceSet as u8;
+        payload[2] = td.index;
+        let [t_hi, t_lo] = td.tap.to_be_bytes();
+        let [h_hi, h_lo] = td.hold.to_be_bytes();
+        let [tm_hi, tm_lo] = td.timer_ms.to_be_bytes();
+        payload[3] = t_hi;
+        payload[4] = t_lo;
+        payload[5] = h_hi;
+        payload[6] = h_lo;
+        payload[7] = tm_hi;
+        payload[8] = tm_lo;
+        self.send(build(Cmd::VialPrefix, &payload)?)?;
+        Ok(())
+    }
+
+    // Advanced keys (RS / SOCD / OKS)
+
+    pub fn read_advanced_key(&self, index: u8) -> Result<AdvancedKey, String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = CUSTOM_CHANNEL;
+        payload[1] = Vendor::Rs as u8;
+        payload[4] = SubField::Get as u8;
+        payload[5] = index;
+        payload[6] = index;
+        let r = self.send(build(Cmd::GetKeyboardValue, &payload)?)?;
+        let raw = &r.raw;
+        let mode = AdvancedKeyMode::from_u8(raw[7]).unwrap_or(AdvancedKeyMode::None);
+        Ok(AdvancedKey {
+            index: raw[6],
+            mode: mode.as_str().to_string(),
+            id: raw[8],
+            rs_apc_lv: u16::from_be_bytes([raw[9], raw[10]]),
+            gapc_sw: raw[11],
+            rt_sw: raw[12],
+            key1_row: raw[13],
+            key1_col: raw[14],
+            key2_row: raw[15],
+            key2_col: raw[16],
+            layer: raw[17],
+        })
+    }
+
+    pub fn write_advanced_key(&self, key: &AdvancedKey) -> Result<(), String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = CUSTOM_CHANNEL;
+        payload[1] = Vendor::Rs as u8;
+        payload[4] = SubField::Set as u8;
+        payload[5] = key.index;
+        payload[6] = key.mode_enum() as u8;
+        payload[7] = if key.id >= 0x1A { key.id - 0x1A } else { key.id };
+        let [ap_hi, ap_lo] = key.rs_apc_lv.to_be_bytes();
+        payload[8] = ap_hi;
+        payload[9] = ap_lo;
+        payload[10] = key.gapc_sw;
+        payload[11] = key.rt_sw;
+        payload[12] = key.key1_row;
+        payload[13] = key.key1_col;
+        payload[14] = key.key2_row;
+        payload[15] = key.key2_col;
+        payload[16] = key.layer;
+        self.send(build(Cmd::SetKeyboardValue, &payload)?)?;
+        Ok(())
+    }
+
+    // Per-key RGB
+
+    const MAX_RGB_PER_PACKET: usize = (REPORT_SIZE - 5) / 3;
+
+    pub fn read_key_colors(&self, row: u8, col: u8, count: usize) -> Result<Vec<[u8; 3]>, String> {
+        let n = count.min(Self::MAX_RGB_PER_PACKET);
+        let r = self.send(build(
+            Cmd::CustomGetValue,
+            &[Vendor::GetCustomLamplight as u8, row, col, n as u8],
+        )?)?;
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let base = 5 + i * 3;
+            let (red, green, blue) = decode_rgb(&r.raw[base..base + 3]);
+            out.push([red, green, blue]);
+        }
+        Ok(out)
+    }
+
+    pub fn write_key_colors(&self, row: u8, col: u8, colors: &[[u8; 3]]) -> Result<(), String> {
+        if colors.len() > Self::MAX_RGB_PER_PACKET {
+            return Err(format!(
+                "at most {} colours per packet, got {}",
+                Self::MAX_RGB_PER_PACKET,
+                colors.len()
+            ));
+        }
+        let mut body = Vec::with_capacity(4 + colors.len() * 3);
+        body.push(Vendor::SetCustomLamplight as u8);
+        body.push(row);
+        body.push(col);
+        body.push(colors.len() as u8);
+        for &[r, g, b] in colors {
+            body.extend_from_slice(&encode_rgb(r, g, b));
+        }
+        self.send(build(Cmd::CustomSetValue, &body)?)?;
+        Ok(())
+    }
+
+    pub fn read_all_key_colors(&self) -> Result<Vec<[u8; 3]>, String> {
+        let total = self.total_keys();
+        let mut out = Vec::with_capacity(total);
+        while out.len() < total {
+            let idx = out.len();
+            let want = Self::MAX_RGB_PER_PACKET.min(total - idx);
+            let (row, col) = self.key_rowcol(idx);
+            out.extend(self.read_key_colors(row as u8, col as u8, want)?);
+        }
+        out.truncate(total);
+        Ok(out)
+    }
+
+    pub fn write_all_key_colors(&self, colors: &[[u8; 3]]) -> Result<usize, String> {
+        let limit = colors.len().min(self.total_keys());
+        let mut packets = 0;
+        let mut i = 0;
+        while i < limit {
+            let end = (i + Self::MAX_RGB_PER_PACKET).min(limit);
+            let (row, col) = self.key_rowcol(i);
+            self.write_key_colors(row as u8, col as u8, &colors[i..end])?;
+            packets += 1;
+            i = end;
+        }
+        Ok(packets)
+    }
+
+    pub fn save_lighting(&self) -> Result<(), String> {
+        self.vendor_set(Vendor::SaveLamplight, &[])?;
+        Ok(())
+    }
+
+    // Global lighting
+
+    pub fn read_light_info(&self) -> Result<LightInfo, String> {
+        let r = self.send(build(Cmd::CustomGetValue, &[Vendor::LightInfo as u8])?)?;
+        let (red, green, blue) = decode_rgb(&r.raw[5..8]);
+        Ok(LightInfo {
+            effect: r.raw[2],
+            speed: r.raw[4],
+            r: red,
+            g: green,
+            b: blue,
+            brightness: r.raw[8],
+        })
+    }
+
+    pub fn write_light_info(&self, info: &LightInfo) -> Result<(), String> {
+        let mut payload = [0u8; MAX_PAYLOAD];
+        payload[0] = Vendor::LightInfo as u8;
+        payload[1] = info.effect;
+        payload[3] = info.speed;
+        let enc = encode_rgb(info.r, info.g, info.b);
+        payload[4..7].copy_from_slice(&enc);
+        payload[7] = info.brightness.min(BRIGHTNESS_MAX);
+        self.send(build(Cmd::CustomSetValue, &payload)?)?;
+        Ok(())
+    }
+
+    // Vendor scalars
+
+    fn scalar_get(&self, sub: Vendor) -> Result<Vec<u8>, String> {
+        Ok(self.vendor_get(sub, &[])?.payload()[2..].to_vec())
+    }
+
+    fn scalar_set(&self, sub: Vendor, values: &[u8]) -> Result<(), String> {
+        self.vendor_set(sub, values)?;
+        Ok(())
+    }
+
+    pub fn read_dead_band(&self) -> Result<DeadBand, String> {
+        let d = self.scalar_get(Vendor::DeadBand)?;
+        Ok(DeadBand {
+            top_mm: (u16::from_be_bytes([d[0], d[1]]) as f32 * 0.01 * 100.0).round() / 100.0,
+            bottom_mm: (u16::from_be_bytes([d[2], d[3]]) as f32 * 0.01 * 100.0).round() / 100.0,
+        })
+    }
+
+    pub fn write_dead_band(&self, band: &DeadBand) -> Result<(), String> {
+        let top = ((band.top_mm * 100.0).round().clamp(0.0, 65535.0) as u16).to_be_bytes();
+        let bot = ((band.bottom_mm * 100.0).round().clamp(0.0, 65535.0) as u16).to_be_bytes();
+        self.scalar_set(Vendor::DeadBand, &[top[0], top[1], bot[0], bot[1]])
+    }
+
+    pub fn read_feature(&self) -> Result<KeyboardFeature, String> {
+        let d = self.scalar_get(Vendor::Feature)?;
+        Ok(KeyboardFeature {
+            rgb_area: d[0],
+            wasd_switch: d[1],
+            mac_switch: d[2],
+            win_lock: d[3],
+            nkro_switch: d[4],
+        })
+    }
+
+    pub fn write_feature(&self, f: &KeyboardFeature) -> Result<(), String> {
+        self.scalar_set(
+            Vendor::Feature,
+            &[
+                f.rgb_area,
+                f.wasd_switch,
+                f.mac_switch,
+                f.win_lock,
+                f.nkro_switch,
+            ],
+        )
+    }
+
+    pub fn read_game_mode(&self) -> Result<u8, String> {
+        Ok(self.scalar_get(Vendor::GameMode)?[0])
+    }
+
+    pub fn write_game_mode(&self, mode: u8) -> Result<(), String> {
+        self.scalar_set(Vendor::GameMode, &[mode])
+    }
+
+    pub fn read_bottom_optimize(&self) -> Result<u8, String> {
+        Ok(self.scalar_get(Vendor::BottomOptimizeSwitch)?[0])
+    }
+
+    pub fn write_bottom_optimize(&self, opt: u8) -> Result<(), String> {
+        self.scalar_set(Vendor::BottomOptimizeSwitch, &[opt])
+    }
+
+    pub fn read_box_light(&self) -> Result<BoxLight, String> {
+        let d = self.scalar_get(Vendor::BoxLight)?;
+        Ok(BoxLight {
+            mode: d[0],
+            colorful: d[1],
+            brightness: d[2],
+            speed: d[3],
+        })
+    }
+
+    pub fn write_box_light(&self, box_light: &BoxLight) -> Result<(), String> {
+        self.scalar_set(
+            Vendor::BoxLight,
+            &[
+                box_light.mode,
+                box_light.colorful,
+                box_light.brightness,
+                box_light.speed,
+            ],
+        )
+    }
+
+    pub fn read_layer_setting(&self) -> Result<u8, String> {
+        Ok(self.scalar_get(Vendor::Layer)?[0])
+    }
+
+    // Macros
+
+    pub fn read_macro_steps(&self) -> Result<Vec<Vec<MacroStep>>, String> {
+        let count = self.macro_count()? as usize;
+        let buffer = self.read_macros()?;
+        Ok(split_macro_buffer(&buffer, count)
+            .into_iter()
+            .map(|m| decode_macro(&m))
+            .collect())
+    }
+
+    pub fn write_macro_steps(
+        &self,
+        macros: &[Vec<MacroStep>],
+        preserve_tail: bool,
+    ) -> Result<(), String> {
+        let size = self.macro_buffer_size()? as usize;
+        let mut body = Vec::new();
+        for steps in macros {
+            body.extend_from_slice(&encode_macro(steps)?);
+            body.push(0x00);
+        }
+        if body.len() > size {
+            return Err(format!(
+                "macros need {} bytes, buffer is {}",
+                body.len(),
+                size
+            ));
+        }
+
+        let mut tail = vec![0u8; size - body.len()];
+        if preserve_tail {
+            let current = self.read_macros()?;
+            let mut pos = 0usize;
+            let mut seen = 0usize;
+            while seen < macros.len() && pos < current.len() {
+                if let Some(rel) = current[pos..].iter().position(|&b| b == 0x00) {
+                    pos += rel + 1;
+                    seen += 1;
+                } else {
+                    pos = current.len();
+                    break;
+                }
+            }
+            let keep = &current[pos..];
+            let take = keep.len().min(tail.len());
+            tail[..take].copy_from_slice(&keep[..take]);
+        }
+
+        body.extend_from_slice(&tail);
+        self.write_buffer(Cmd::DynamicKeymapMacroSetBuffer, &body, 0)
+    }
+
+    pub fn write_macro_slot(&self, index: usize, steps: Vec<MacroStep>) -> Result<(), String> {
+        let count = self.macro_count()? as usize;
+        if index >= count {
+            return Err(format!(
+                "macro index {} out of range 0..{}",
+                index,
+                count.saturating_sub(1)
+            ));
+        }
+        let mut macros = self.read_macro_steps()?;
+        if index < macros.len() {
+            macros[index] = steps;
+        }
+        self.write_macro_steps(&macros, true)
+    }
+
+    pub fn commit_to_flash(&self) -> Result<(), String> {
+        let actuation = self.read_actuation_bulk(0, None)?;
+        let triggers = self.read_rapid_trigger_bulk(0, None)?;
+        self.write_actuation_bulk(&actuation, 0, FlashOp::EraseAndWrite)?;
+        self.write_rapid_trigger_bulk(&triggers, 0, FlashOp::EraseAndWrite)?;
+        Ok(())
+    }
+
+    pub fn iter_probe_reads(&self) -> Vec<(&'static str, Result<Vec<u8>, String>)> {
+        let safe = [
+            Vendor::DeadBand,
+            Vendor::Feature,
+            Vendor::GameMode,
+            Vendor::BottomOptimizeSwitch,
+            Vendor::LightInfo,
+            Vendor::Layer,
+            Vendor::Rs,
+            Vendor::BoxLight,
+            Vendor::MixAxle,
+        ];
+        safe.into_iter()
+            .map(|sub| (sub.name(), self.vendor_get(sub, &[]).map(|r| r.payload().to_vec())))
+            .collect()
+    }
+}

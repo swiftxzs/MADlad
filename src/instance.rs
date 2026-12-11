@@ -1,0 +1,79 @@
+//! One running copy per data folder. A second launch asks the first to show its
+//! window, then exits.
+//!
+//! A named event does both jobs: whoever creates it is the running copy, and
+//! setting it is the request to come to the front.
+
+#[cfg(windows)]
+mod imp {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, SetEvent, WaitForSingleObject, INFINITE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+
+    pub struct Instance(HANDLE);
+
+    // SAFETY: an event handle may be waited on from any thread.
+    unsafe impl Send for Instance {}
+
+    /// `None` if a copy is already running; with `show`, it is asked to appear.
+    pub fn claim(data_dir: &Path, show: bool) -> Option<Instance> {
+        let mut hasher = DefaultHasher::new();
+        data_dir.to_string_lossy().to_lowercase().hash(&mut hasher);
+        let name: Vec<u16> = format!("Local\\openmad-rs-{:016x}\0", hasher.finish())
+            .encode_utf16()
+            .collect();
+
+        // SAFETY: `name` is NUL-terminated and outlives the call.
+        unsafe {
+            // Auto-reset, initially unset.
+            let event = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+            if !event.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+                if show {
+                    // Only the process the user just started may hand over focus.
+                    AllowSetForegroundWindow(ASFW_ANY);
+                    SetEvent(event);
+                }
+                return None;
+            }
+            // The handle stays open for the life of the process.
+            Some(Instance(event))
+        }
+    }
+
+    impl Instance {
+        pub fn on_second_launch(self, show: impl Fn() + Send + 'static) {
+            if self.0.is_null() {
+                return;
+            }
+            let _ = std::thread::Builder::new()
+                .name("second-launch".into())
+                .spawn(move || {
+                    let this = self;
+                    // SAFETY: the handle is never closed.
+                    while unsafe { WaitForSingleObject(this.0, INFINITE) } == 0 {
+                        show();
+                    }
+                });
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    pub struct Instance;
+
+    pub fn claim(_data_dir: &std::path::Path, _show: bool) -> Option<Instance> {
+        Some(Instance)
+    }
+
+    impl Instance {
+        pub fn on_second_launch(self, _show: impl Fn() + Send + 'static) {}
+    }
+}
+
+pub use imp::claim;
