@@ -3,11 +3,14 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
 
+$prevEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'   # cargo reports progress on stderr
 cargo build --release
-if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+$buildCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($buildCode -ne 0) { throw 'cargo build failed' }
 
 wix build installer\openmad-rs.wxs -arch x64 -d "Version=$version" -pdbtype none -o "dist\openmad-rs-$version-x64.msi"
 if ($LASTEXITCODE -ne 0) { throw 'wix build failed' }

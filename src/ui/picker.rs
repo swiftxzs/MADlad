@@ -1,8 +1,8 @@
-use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::features::MacroStep;
 use crate::keycodes::{RGB_KEYS, SYSTEM_KEYS};
-use crate::ui::theme::{subpanel_frame, ACCENT, BORDER, INK_2, INK_3};
+use crate::ui::theme::{subpanel_frame, ACCENT, BORDER, INK_3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickCategory {
@@ -81,7 +81,7 @@ fn pk_button(ui: &mut egui::Ui, rect: Rect, lbl: &str, id_salt: (&str, usize, us
     let border = if resp.hovered() {
         Stroke::NONE
     } else {
-        Stroke::new(1.0, BORDER)
+        Stroke::new(1.0_f32, BORDER)
     };
     ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
     ui.painter().rect_stroke(rect, CornerRadius::same(5), border, egui::StrokeKind::Inside);
@@ -193,20 +193,10 @@ pub fn draw_categorized_picker(
             if cat == PickCategory::LightEffect && !show_lighting {
                 continue;
             }
-            let active = *category == cat;
-            let btn = egui::Button::new(
-                egui::RichText::new(title)
-                    .color(if active { crate::ui::theme::ON_ACCENT } else { INK_2 })
-                    .strong(),
-            )
-            .fill(if active { ACCENT } else { Color32::TRANSPARENT })
-            .corner_radius(CornerRadius::same(5));
-            if ui.add(btn).clicked() {
+            if crate::ui::theme::segment_btn(ui, title, *category == cat).clicked() {
                 *category = cat;
             }
         }
-        ui.add_enabled(false, egui::Button::new("Expand"))
-            .on_disabled_hover_text("Not implemented");
     });
 
     ui.add_space(8.0);

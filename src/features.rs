@@ -27,6 +27,9 @@ impl DksAction {
     }
 
     pub fn from_bytes(data: &[u8]) -> Self {
+        if data.len() < 4 {
+            return Self::from_keycode(0, 0);
+        }
         let status = u16::from_be_bytes([data[0], data[1]]);
         let key_class = data[2] as u16;
         let key_id = data[3] as u16;
@@ -283,7 +286,9 @@ fn decode_delay(b1: u8, b2: u8) -> u32 {
 }
 
 fn encode_delay(ms: u32) -> [u8; 2] {
-    let clamped = ms.min(255 * 255 + 254);
+    // decode_delay maps b1, b2 in 1..=255 to 0..=65024 (254 + 254 * 255).
+    // Clamping higher wraps ((clamped / 255) + 1) as u8 to 0x00 (MACRO_TERMINATOR).
+    let clamped = ms.min(254 * 255 + 254);
     [((clamped % 255) + 1) as u8, ((clamped / 255) + 1) as u8]
 }
 
@@ -341,7 +346,9 @@ pub fn decode_macro(data: &[u8]) -> Vec<MacroStep> {
                 i += 4;
             }
             _ => {
-                i += 2;
+                // Truncated escape sequence at the end of the buffer; stop instead of
+                // interpreting remaining argument bytes as literal text.
+                break;
             }
         }
     }
@@ -374,7 +381,18 @@ pub fn encode_macro(steps: &[MacroStep]) -> Result<Vec<u8>, String> {
                 out.extend_from_slice(&encode_delay(s.delay_ms));
             }
             "tap" | "down" | "up" => {
+                if s.keycode == 0 {
+                    return Err("macro keycode cannot be 0x0000 (NUL terminator)".to_string());
+                }
                 if s.keycode > 0xFF {
+                    let lo = (s.keycode & 0xFF) as u8;
+                    let hi = ((s.keycode >> 8) & 0xFF) as u8;
+                    if lo == MACRO_TERMINATOR || hi == MACRO_TERMINATOR {
+                        return Err(format!(
+                            "extended macro keycode {:#06x} contains 0x00 byte (NUL terminator)",
+                            s.keycode
+                        ));
+                    }
                     let op = match s.kind.as_str() {
                         "tap" => MacroAction::VialMacroExtTap,
                         "down" => MacroAction::VialMacroExtDown,
@@ -383,8 +401,8 @@ pub fn encode_macro(steps: &[MacroStep]) -> Result<Vec<u8>, String> {
                     };
                     out.push(MACRO_ESCAPE);
                     out.push(op as u8);
-                    out.push((s.keycode & 0xFF) as u8);
-                    out.push(((s.keycode >> 8) & 0xFF) as u8);
+                    out.push(lo);
+                    out.push(hi);
                 } else {
                     let op = match s.kind.as_str() {
                         "tap" => MacroAction::SsTapCode,

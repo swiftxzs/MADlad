@@ -36,7 +36,7 @@ const NAV: [(Option<Tab>, Icon, &str); 7] = [
     (Some(Tab::AdvancedKey), Icon::Advanced, "Advanced"),
     (None, Icon::Macros, "Macros"),
     (Some(Tab::AppTrigger), Icon::Apps, "App Link"),
-    (Some(Tab::OtherSettings), Icon::Settings, "Settings"),
+    (Some(Tab::OtherSettings), Icon::Settings, "Device"),
 ];
 
 pub fn page_title(view: HudView, tab: Tab) -> &'static str {
@@ -49,12 +49,12 @@ pub fn page_title(view: HudView, tab: Tab) -> &'static str {
         Tab::LightingSetting => "RGB / Lighting",
         Tab::AdvancedKey => "Advanced Keys",
         Tab::AppTrigger => "App Link",
-        Tab::OtherSettings => "Settings",
+        Tab::OtherSettings => "Device",
     }
 }
 
 fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
-    let s = Stroke::new(1.6, color);
+    let s = Stroke::new(1.6_f32, color);
     let at = |x: f32, y: f32| Pos2::new(c.x + x, c.y + y);
     let outline = |rect: Rect, round: u8| {
         p.rect_stroke(rect, CornerRadius::same(round), s, egui::StrokeKind::Middle);
@@ -166,6 +166,7 @@ impl OpenMadApp {
         self.sel.clear();
         self.adv_edit = None;
         self.adv_slot = None;
+        self.macro_draft.recording = false;
         if t == Tab::AppTrigger {
             self.refresh_processes();
         }
@@ -189,6 +190,7 @@ impl OpenMadApp {
         self.sel.clear();
         self.adv_edit = None;
         self.adv_slot = None;
+        self.sampler.set_focus(None);
     }
 
     pub(crate) fn draw_nav_rail(&mut self, ctx: &egui::Context) {
@@ -320,7 +322,7 @@ impl OpenMadApp {
             let resp = ui.add(
                 egui::Button::new(job)
                     .fill(if active { ACCENT } else { NESTED_BG })
-                    .stroke(Stroke::new(1.0, if active { ACCENT } else { BORDER }))
+                    .stroke(Stroke::new(1.0_f32, if active { ACCENT } else { BORDER }))
                     .corner_radius(CornerRadius::same(6))
                     .min_size(Vec2::new(72.0, 30.0)),
             );
@@ -416,7 +418,7 @@ impl OpenMadApp {
                     RichText::new(if enabled { "Auto-switch on" } else { "Auto-switch off" })
                         .color(if enabled { ACCENT } else { INK_3 }),
                 )
-                .stroke(Stroke::new(1.0, if enabled { ACCENT } else { BORDER })),
+                .stroke(Stroke::new(1.0_f32, if enabled { ACCENT } else { BORDER })),
             )
             .on_hover_text("Toggle automatic foreground app profile switching")
             .clicked()
@@ -428,7 +430,7 @@ impl OpenMadApp {
         let connected = self.snapshot.connected;
         egui::Frame::new()
             .fill(NESTED_BG)
-            .stroke(Stroke::new(1.0, BORDER))
+            .stroke(Stroke::new(1.0_f32, BORDER))
             .corner_radius(CornerRadius::same(5))
             .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {

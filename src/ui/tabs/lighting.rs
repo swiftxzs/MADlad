@@ -5,7 +5,7 @@ use crate::protocol::{effect_meta, BRIGHTNESS_MAX, DEFAULT_EFFECT_SPEED, EFFECTS
 use crate::ui::keyboard::{build_layout, draw_board_with_selbar, populated_indices, BoardMode};
 use crate::ui::state::{LightingDraft, SharedViewRefs};
 use crate::ui::tabs::TabAction;
-use crate::ui::theme::{panel_frame, primary_btn, ACCENT, ACCENT_HI, INK, INK_2, INK_3};
+use crate::ui::theme::{panel_frame, primary_btn, ACCENT, ACCENT_HI, INK_2, INK_3};
 
 const SWATCHES: &[[u8; 3]] = &[
     [0xe9, 0x1e, 0x8c],
@@ -81,9 +81,10 @@ pub fn draw(
         ui.columns(2, |cols| {
             // Left column: modes, effect #, brightness, speed, save, calibration
             let ui = &mut cols[0];
-            ui.label(RichText::new("Mode").strong().color(INK));
+            crate::ui::theme::section_heading(ui, "Mode");
             ui.add_space(6.0);
 
+            let eff_btn_w = ((ui.available_width() - 12.0) / 3.0).clamp(90.0, 175.0);
             egui::Grid::new("lighting_effects_grid")
                 .num_columns(3)
                 .spacing([6.0, 6.0])
@@ -95,19 +96,15 @@ pub fn draw(
                                 .size(11.5)
                                 .color(if on { crate::ui::theme::ON_ACCENT } else { INK_2 }),
                         )
-                        .fill(if on {
-                            ACCENT
-                        } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
-                        })
-                        .min_size(Vec2::new(155.0, 30.0));
+                        .fill(if on { ACCENT } else { crate::ui::theme::NESTED_BG })
+                        .min_size(Vec2::new(eff_btn_w, 30.0));
                         let tip = format!(
                             "effect {}{}{}",
                             eff.id,
                             if eff.uses_color {
-                                " · uses colour"
+                                " · uses color"
                             } else {
-                                " · generates its own colours"
+                                " · generates its own colors"
                             },
                             if eff.animated {
                                 " · animated"
@@ -208,12 +205,12 @@ pub fn draw(
                 if ui.button("Colour calibration...").clicked() {
                     actions.push(TabAction::OpenColorCalibration);
                 }
-                ui.label(RichText::new("correct the LEDs' colour balance").color(INK_3).size(12.0));
+                ui.label(RichText::new("correct the LEDs' color balance").color(INK_3).size(12.0));
             });
 
             // Right column: Swatches + custom color picker
             let ui = &mut cols[1];
-            ui.label(RichText::new("Default Color").strong().color(INK));
+            crate::ui::theme::section_heading(ui, "Swatches");
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 for &sw in SWATCHES {
@@ -223,7 +220,7 @@ pub fn draw(
                     ui.painter().rect_stroke(
                         rect,
                         CornerRadius::same(7),
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 50)),
+                        Stroke::new(1.0_f32, crate::ui::theme::BORDER_HI),
                         egui::StrokeKind::Inside,
                     );
                     if resp.clicked() {
@@ -236,7 +233,7 @@ pub fn draw(
             });
 
             ui.add_space(14.0);
-            ui.label(RichText::new("Custom Color").strong().color(INK));
+            crate::ui::theme::section_heading(ui, "Custom Color");
             ui.add_space(6.0);
 
             ui.add_enabled_ui(use_col, |ui| {
@@ -263,14 +260,18 @@ pub fn draw(
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
+                    let mut rgb_changed = false;
                     for (lbl, ch) in [("R", &mut draft.r), ("G", &mut draft.g), ("B", &mut draft.b)] {
                         ui.label(lbl);
                         let mut v = *ch as i32;
                         if ui.add(egui::DragValue::new(&mut v).range(0..=255)).changed() {
                             *ch = v as u8;
+                            rgb_changed = true;
                         }
                     }
-                    draft.update_hex_from_rgb();
+                    if rgb_changed {
+                        draft.update_hex_from_rgb();
+                    }
                 });
 
                 ui.add_space(10.0);
@@ -290,7 +291,7 @@ pub fn draw(
 
             ui.add_space(10.0);
             let apply_label = if !use_col {
-                "Colour not used by this effect".to_string()
+                "Color not used by this effect".to_string()
             } else if per_key {
                 if shared.sel.is_empty() {
                     "Apply to all keys".to_string()
@@ -298,14 +299,20 @@ pub fn draw(
                     format!("Apply to {} selected key(s)", shared.sel.len())
                 }
             } else {
-                format!("Apply colour to {cur_name}")
+                format!("Apply color to {cur_name}")
             };
 
             let apply_btn = ui.add_enabled(
                 use_col,
-                egui::Button::new(RichText::new(apply_label).color(crate::ui::theme::ON_ACCENT).strong())
-                    .fill(ACCENT)
-                    .min_size(Vec2::new(ui.available_width(), 34.0)),
+                egui::Button::new(
+                    RichText::new(apply_label)
+                        .font(crate::ui::theme::heading_font(13.0))
+                        .color(crate::ui::theme::ON_ACCENT),
+                )
+                .fill(ACCENT)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(crate::ui::theme::RADIUS_CONTROL))
+                .min_size(Vec2::new(ui.available_width(), 34.0)),
             );
             if apply_btn.clicked() {
                 let rgb = [draft.r, draft.g, draft.b];
@@ -331,7 +338,7 @@ pub fn draw(
 
             ui.add_space(6.0);
             let help_txt = if !use_col {
-                format!("{cur_name} makes its own colours. Pick 1. Customization to colour keys yourself.")
+                format!("{cur_name} generates its own colors. Pick 1. Customization to color keys individually.")
             } else if per_key {
                 "Per-key mode is on, so these colours are what you see.".to_string()
             } else {

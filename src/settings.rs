@@ -29,15 +29,14 @@ impl AppSettings {
             return Self::default();
         };
         let stripped = raw.trim_start_matches('\u{feff}');
-        serde_json::from_str(stripped).unwrap_or_default()
+        let mut s: Self = serde_json::from_str(stripped).unwrap_or_default();
+        s.start_at_login = get_start_at_login();
+        s
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| e.to_string())
+        crate::paths::atomic_write(path, text.as_bytes())
     }
 }
 
@@ -80,7 +79,7 @@ mod win_reg {
                 &mut len,
             );
             RegCloseKey(hkey);
-            rc == ERROR_SUCCESS
+            rc == ERROR_SUCCESS && kind == REG_SZ && len > 2
         }
     }
 
@@ -104,19 +103,22 @@ mod win_reg {
                 return get_start_at_login();
             }
             if enabled {
-                let exe = std::env::current_exe()
-                    .map(|p| format!("\"{}\" --minimized", p.display()))
-                    .unwrap_or_default();
-                let wide = to_wide(&exe);
-                let byte_len = (wide.len() * 2) as u32;
-                let _ = RegSetValueExW(
-                    hkey,
-                    val_name.as_ptr(),
-                    0,
-                    REG_SZ,
-                    wide.as_ptr().cast::<u8>(),
-                    byte_len,
-                );
+                if let Ok(exe_path) = std::env::current_exe() {
+                    let mut wide: Vec<u16> = Vec::new();
+                    wide.push(b'"' as u16);
+                    wide.extend(exe_path.as_os_str().encode_wide());
+                    wide.extend(OsStr::new("\" --minimized").encode_wide());
+                    wide.push(0);
+                    let byte_len = (wide.len() * 2) as u32;
+                    let _ = RegSetValueExW(
+                        hkey,
+                        val_name.as_ptr(),
+                        0,
+                        REG_SZ,
+                        wide.as_ptr().cast::<u8>(),
+                        byte_len,
+                    );
+                }
             } else {
                 let _ = RegDeleteValueW(hkey, val_name.as_ptr());
             }

@@ -1,9 +1,8 @@
 use egui::RichText;
 
-use crate::ui::keyboard::{draw_board, BoardMode};
 use crate::ui::state::SharedViewRefs;
 use crate::ui::tabs::TabAction;
-use crate::ui::theme::{danger_btn, panel_frame, primary_btn, INK, INK_3};
+use crate::ui::theme::{danger_btn, panel_frame, primary_btn, primary_btn_enabled, INK, INK_3};
 
 pub const FIRMWARE_URL: &str = "https://hub.fgg.com.cn/";
 
@@ -14,27 +13,6 @@ pub fn draw(
     diag_busy: bool,
     actions: &mut Vec<TabAction>,
 ) {
-    let avail = ui.available_width();
-    let unit_px = ((avail - 32.0) / 16.6).clamp(32.0, 54.0);
-    ui.vertical_centered(|ui| {
-        let res = draw_board(
-            ui,
-            BoardMode::Keys,
-            shared.config,
-            shared.edit_doc,
-            Some(shared.snapshot),
-            shared.sel,
-            *shared.layer,
-            false,
-            unit_px,
-        );
-        if let Some(k) = res.clicked_key {
-            shared.sel.clear();
-            shared.sel.insert(k);
-        }
-    });
-
-    ui.add_space(14.0);
     let editing = shared.editing_name.unwrap_or("");
     let cfg = shared.config;
     let board_name = cfg.map(|c| c.board.as_str()).unwrap_or("Keyboard");
@@ -113,12 +91,7 @@ pub fn draw(
                     let clicked = if verified {
                         ui.add_enabled(!diag_busy, egui::Button::new(lbl)).clicked()
                     } else {
-                        ui.add_enabled(
-                            !diag_busy,
-                            egui::Button::new(RichText::new(lbl).color(crate::ui::theme::ON_ACCENT).strong())
-                                .fill(crate::ui::theme::ACCENT),
-                        )
-                        .clicked()
+                        primary_btn_enabled(ui, !diag_busy, lbl).clicked()
                     };
                     if clicked {
                         actions.push(TabAction::GenerateDiagReport {
@@ -171,7 +144,7 @@ pub fn draw(
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     // Leaves room for the two buttons on the right.
-                    ui.set_max_width(ui.available_width() - 260.0);
+                    ui.set_max_width((ui.available_width() - 260.0).max(160.0));
                     ui.label(RichText::new("Onboard backup & restore").strong().color(INK));
                     ui.label(
                         RichText::new(
@@ -225,7 +198,7 @@ pub fn draw(
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if danger_btn(ui, "Recover now").clicked() {
+                    if danger_btn(ui, "Factory reset...").clicked() {
                         actions.push(TabAction::RequestFactoryReset);
                     }
                 });

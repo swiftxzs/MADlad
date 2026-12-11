@@ -216,6 +216,9 @@ pub fn cap_legend(kc: u16) -> String {
 }
 
 pub fn parse_key(input: &str) -> Option<u16> {
+    if input == " " {
+        return Some(0x2C);
+    }
     let s = input.trim();
     if s.is_empty() {
         return None;
@@ -244,7 +247,7 @@ pub fn parse_key(input: &str) -> Option<u16> {
         "esc" | "escape" => Some(0x29),
         "backspace" | "bspc" | "back space" => Some(0x2A),
         "tab" => Some(0x2B),
-        "space" | " " => Some(0x2C),
+        "space" => Some(0x2C),
         "-" => Some(0x2D),
         "=" => Some(0x2E),
         "[" => Some(0x2F),
@@ -283,11 +286,7 @@ pub fn parse_key(input: &str) -> Option<u16> {
         "right alt" | "ralt" => Some(0xE6),
         "right win" | "rgui" => Some(0xE7),
         _ => {
-            if let Ok(n) = s.parse::<u16>() {
-                Some(n)
-            } else {
-                None
-            }
+            s.parse::<u16>().ok()
         }
     }
 }

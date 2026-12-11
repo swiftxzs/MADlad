@@ -7,18 +7,20 @@ use std::time::{Duration, Instant};
 use crate::backup::{
     apply_restore, emergency_backup, plan_restore, save_backup_to_dir,
 };
-use crate::device::{Mad68, OpenOptions, RapidTrigger};
+use crate::device::{Mad68, OpenOptions};
 use crate::devices;
-use crate::features::{AdvancedKey, DeadBand, Dks, KeyboardFeature, LightInfo, TapDance};
+use crate::features::{AdvancedKey, Dks, LightInfo, TapDance};
 use crate::paths::{
     backups_dir, led_gain_path, profile_dir, reports_dir, settings_path, switcher_config_path,
     unlocked_boards_path,
 };
 use crate::profile::{
     available_profiles, default_profile, fit_key_colors, safe_profile_name, PerformanceSettings,
-    Profile, TriggerRule,
+    Profile,
 };
-use crate::protocol::{get_led_gain, save_led_gain, set_led_gain, Cmd, FlashOp, BRIGHTNESS_MAX, DEFAULT_LED_CHANNEL_GAIN};
+use crate::protocol::{
+    get_led_gain, save_led_gain, set_led_gain, Cmd, BRIGHTNESS_MAX, DEFAULT_LED_CHANNEL_GAIN,
+};
 use crate::sampler::{
     build_and_save_diagnostic_report, device_identity, keymap_overview, read_full_config,
     read_onboard, write_onboard, DeviceIdentity, FullConfig, KeymapOverview, OnboardState,
@@ -73,10 +75,12 @@ pub struct OpenMadApp {
     pub identity: DeviceIdentity,
     pub last_identity_check: Instant,
     pub config: Option<FullConfig>,
-    pub snapshot: Snapshot,
+    pub snapshot: Arc<Snapshot>,
     pub onboard: OnboardState,
     pub km_overview: Option<KeymapOverview>,
     pub layout_guessed: bool,
+    pub window_visible: bool,
+    pub cal_before_gain: [f32; 3],
 
     pub profiles: Vec<ProfileSummary>,
     pub default_profile: String,
@@ -155,10 +159,12 @@ impl OpenMadApp {
             identity,
             last_identity_check: Instant::now(),
             config: None,
-            snapshot: Snapshot::default(),
+            snapshot: Arc::new(Snapshot::default()),
             onboard: read_onboard(),
             km_overview: None,
             layout_guessed: false,
+            window_visible: !start_minimized || no_tray || tray.is_none(),
+            cal_before_gain: get_led_gain(),
             profiles: Vec::new(),
             default_profile: String::new(),
             editing_name: None,
@@ -255,7 +261,7 @@ impl OpenMadApp {
     fn reload_config(&mut self) {
         let tx = self.async_tx.clone();
         self.sampler.submit_async(
-            |kb| read_full_config(kb),
+            read_full_config,
             move |res| {
                 let _ = tx.send(AsyncEvent::ConfigLoaded(res));
             },
@@ -392,7 +398,10 @@ impl OpenMadApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             match req {
-                WindowRequest::Show => self.refresh_profiles(),
+                WindowRequest::Show => {
+                    self.window_visible = true;
+                    self.refresh_profiles();
+                }
             }
         }
     }
@@ -404,9 +413,11 @@ impl OpenMadApp {
                     let (_, guessed) = build_layout(cfg.rows, cfg.cols, &cfg.populated);
                     self.layout_guessed = guessed;
                     let cols = cfg.cols;
-                    if let Some(ref prof) = self.edit_doc {
-                        self.perf_draft
-                            .sync_from_profile(prof, self.sel.iter().next().copied(), cols);
+                    if !self.perf_draft.dirty {
+                        if let Some(ref prof) = self.edit_doc {
+                            self.perf_draft
+                                .sync_from_profile(prof, self.sel.iter().next().copied(), cols);
+                        }
                     }
                     if self.macro_draft.steps.is_empty() && !cfg.macros.is_empty() {
                         self.macro_draft.steps = cfg
@@ -616,10 +627,12 @@ impl OpenMadApp {
                         .as_ref()
                         .and_then(|p| p.light.clone())
                         .unwrap_or_default();
+                    let cur_gain = get_led_gain();
+                    self.cal_before_gain = cur_gain;
                     self.modal = ModalState::ColorCalibration {
                         before_light: before,
                         test_color: [255, 0, 0],
-                        gain: get_led_gain(),
+                        gain: cur_gain,
                         note: String::new(),
                     };
                 }
@@ -900,23 +913,57 @@ impl OpenMadApp {
                         .add_filter("Backup JSON", &["json"])
                         .pick_file()
                     {
-                        if let Ok(raw) = std::fs::read_to_string(&path) {
+                        let meta_ok = std::fs::metadata(&path)
+                            .map(|m| m.len() <= 16 * 1024 * 1024)
+                            .unwrap_or(false);
+                        if !meta_ok {
+                            self.toasts
+                                .push("backup file is unreadable or exceeds 16 MiB limit", true);
+                            return;
+                        }
+                        match std::fs::read_to_string(&path) {
+                            Err(e) => {
+                                self.toasts
+                                    .push(format!("could not read backup: {e}"), true);
+                            }
+                            Ok(raw) => {
                             let stripped = raw.trim_start_matches('\u{feff}');
                             match serde_json::from_str::<serde_json::Value>(stripped) {
                                 Ok(json) => {
                                     let tx = self.async_tx.clone();
                                     self.sampler.submit_async(
                                         move |kb| {
-                                            let serial = kb.info.serial_number.as_deref();
+                                            let serial = kb
+                                                .info
+                                                .serial_number
+                                                .as_deref()
+                                                .filter(|s| !s.is_empty());
                                             let bk_serial = json
                                                 .get("device")
                                                 .and_then(|d| d.get("serial"))
-                                                .and_then(|s| s.as_str());
-                                            if serial != bk_serial {
+                                                .and_then(|s| s.as_str())
+                                                .filter(|s| !s.is_empty());
+                                            if let (Some(a), Some(b)) = (serial, bk_serial) {
+                                                if a != b {
+                                                    return Err(format!(
+                                                        "connected device serial {a:?} does not match backup serial {b:?}"
+                                                    ));
+                                                }
+                                            } else if serial != bk_serial {
                                                 return Err(format!(
-                                                    "connected device serial {:?} does not match backup serial {:?}",
-                                                    serial, bk_serial
+                                                    "connected device serial {serial:?} does not match backup serial {bk_serial:?}"
                                                 ));
+                                            } else if let Some(bk_pid) = json
+                                                .get("device")
+                                                .and_then(|d| d.get("product_id"))
+                                                .and_then(|v| v.as_u64())
+                                            {
+                                                if bk_pid != kb.info.product_id as u64 {
+                                                    return Err(format!(
+                                                        "backup product_id {bk_pid:#06x} does not match connected board {:#06x}",
+                                                        kb.info.product_id
+                                                    ));
+                                                }
                                             }
                                             let ch = plan_restore(kb, &json)?;
                                             let total = ch.total();
@@ -941,6 +988,7 @@ impl OpenMadApp {
                                     );
                                 }
                                 Err(e) => self.toasts.push(format!("invalid JSON: {e}"), true),
+                            }
                             }
                         }
                     }
@@ -1030,22 +1078,53 @@ impl OpenMadApp {
                 );
             }
             ModalAction::CalSave(gain) => {
-                if save_led_gain(&led_gain_path(), gain).is_ok() {
-                    self.toasts.push("calibration saved", false);
+                set_led_gain(gain);
+                self.cal_before_gain = gain;
+                match save_led_gain(&led_gain_path(), gain) {
+                    Ok(()) => self.toasts.push("calibration saved", false),
+                    Err(e) => self.toasts.push(format!("failed to save calibration: {e}"), true),
                 }
             }
             ModalAction::CalReset => {
                 set_led_gain(DEFAULT_LED_CHANNEL_GAIN);
+                let preview = match &self.modal {
+                    ModalState::ColorCalibration { test_color, .. } => *test_color,
+                    _ => [255, 255, 255],
+                };
+                self.sampler.submit_async(
+                    move |kb| {
+                        kb.write_light_info(&LightInfo {
+                            effect: 1,
+                            speed: 0,
+                            r: preview[0],
+                            g: preview[1],
+                            b: preview[2],
+                            brightness: BRIGHTNESS_MAX,
+                        })?;
+                        let total = kb.total_keys();
+                        kb.write_all_key_colors(&vec![preview; total])?;
+                        Ok(())
+                    },
+                    |_| {},
+                );
                 self.toasts.push("calibration reset to default", false);
             }
             ModalAction::CalClose(before) => {
                 self.modal = ModalState::None;
-                self.save_and_apply_profile(
-                    move |prof, _| {
-                        prof.light = Some(before);
+                // Restore the saved gain (discarding unsaved slider drags) and restore
+                // the keyboard's live lighting without mutating the profile on disk.
+                set_led_gain(self.cal_before_gain);
+                let saved_colors = self.edit_doc.as_ref().and_then(|p| p.key_colors.clone());
+                self.sampler.submit_async(
+                    move |kb| {
+                        kb.write_light_info(&before)?;
+                        if let Some(cols) = saved_colors {
+                            let fitted = fit_key_colors(&cols, kb.matrix_rows(), kb.matrix_cols());
+                            kb.write_all_key_colors(&fitted)?;
+                        }
+                        Ok(())
                     },
-                    true,
-                    None,
+                    |_| {},
                 );
             }
             ModalAction::SaveDeadZone { top_mm, bottom_mm } => {
@@ -1071,10 +1150,13 @@ impl OpenMadApp {
                                     .push(format!("profile '{name}' already exists"), true);
                             } else {
                                 let prof = default_profile(&name);
-                                if prof.save(&dest).is_ok() {
-                                    self.toasts.push(format!("created {name}"), false);
-                                    self.refresh_profiles();
-                                    self.open_profile(&name, true);
+                                match prof.save(&dest) {
+                                    Ok(()) => {
+                                        self.toasts.push(format!("created {name}"), false);
+                                        self.refresh_profiles();
+                                        self.open_profile(&name, true);
+                                    }
+                                    Err(e) => self.toasts.push(format!("create failed: {e}"), true),
                                 }
                             }
                         }
@@ -1087,16 +1169,50 @@ impl OpenMadApp {
                             if dst.exists() {
                                 self.toasts
                                     .push(format!("profile '{new_name}' already exists"), true);
-                            } else if let Ok(mut prof) = Profile::load(&src) {
-                                prof.name = new_name.clone();
-                                if prof.save(&dst).is_ok() {
-                                    let _ = std::fs::remove_file(&src);
-                                    if self.editing_name.as_deref() == Some(&old) {
-                                        self.editing_name = Some(new_name.clone());
-                                        self.edit_doc = Some(prof);
+                            } else {
+                                match Profile::load(&src) {
+                                    Ok(mut prof) => {
+                                        prof.name = new_name.clone();
+                                        match prof.save(&dst) {
+                                            Ok(()) => {
+                                                let _ = std::fs::remove_file(&src);
+                                                // Keep switcher_config.json and onboard.json in sync.
+                                                let cfg_path = switcher_config_path();
+                                                if let Ok(mut cfg) = SwitcherConfig::load(&cfg_path)
+                                                {
+                                                    let mut changed = false;
+                                                    if cfg.default_profile == old {
+                                                        cfg.default_profile = new_name.clone();
+                                                        changed = true;
+                                                    }
+                                                    for r in &mut cfg.rules {
+                                                        if r.profile == old {
+                                                            r.profile = new_name.clone();
+                                                            changed = true;
+                                                        }
+                                                    }
+                                                    if changed {
+                                                        let _ = cfg.save(&cfg_path);
+                                                        self.switcher.reload_rules_preserve_enabled();
+                                                    }
+                                                }
+                                                if self.onboard.profile.as_deref() == Some(&old) {
+                                                    self.onboard = write_onboard(&new_name);
+                                                }
+                                                if self.editing_name.as_deref() == Some(&old) {
+                                                    self.editing_name = Some(new_name.clone());
+                                                    self.edit_doc = Some(prof);
+                                                }
+                                                self.refresh_profiles();
+                                                self.toasts
+                                                    .push(format!("renamed to {new_name}"), false);
+                                            }
+                                            Err(e) => self
+                                                .toasts
+                                                .push(format!("rename failed: {e}"), true),
+                                        }
                                     }
-                                    self.refresh_profiles();
-                                    self.toasts.push(format!("renamed to {new_name}"), false);
+                                    Err(e) => self.toasts.push(format!("rename failed: {e}"), true),
                                 }
                             }
                         }
@@ -1110,12 +1226,25 @@ impl OpenMadApp {
                             if dst.exists() {
                                 self.toasts
                                     .push(format!("profile '{new_name}' already exists"), true);
-                            } else if let Ok(mut prof) = Profile::load(&src) {
-                                prof.name = new_name.clone();
-                                prof.set_triggers(Vec::new());
-                                if prof.save(&dst).is_ok() {
-                                    self.refresh_profiles();
-                                    self.toasts.push(format!("created {new_name}"), false);
+                            } else {
+                                match Profile::load(&src) {
+                                    Ok(mut prof) => {
+                                        prof.name = new_name.clone();
+                                        prof.set_triggers(Vec::new());
+                                        match prof.save(&dst) {
+                                            Ok(()) => {
+                                                self.refresh_profiles();
+                                                self.toasts
+                                                    .push(format!("created {new_name}"), false);
+                                            }
+                                            Err(e) => self
+                                                .toasts
+                                                .push(format!("duplicate failed: {e}"), true),
+                                        }
+                                    }
+                                    Err(e) => {
+                                        self.toasts.push(format!("duplicate failed: {e}"), true)
+                                    }
                                 }
                             }
                         }
@@ -1128,19 +1257,44 @@ impl OpenMadApp {
                 match purpose {
                     ConfirmPurpose::DeleteProfile(name) => {
                         let dest = self.profile_dir.join(format!("{name}.json"));
-                        let refs = switcher_references(&switcher_config_path(), &name);
-                        if std::fs::remove_file(&dest).is_ok() {
-                            if self.editing_name.as_deref() == Some(&name) {
-                                self.editing_name = None;
-                                self.edit_doc = None;
+                        let cfg_path = switcher_config_path();
+                        let refs = switcher_references(&cfg_path, &name);
+                        match std::fs::remove_file(&dest) {
+                            Ok(()) => {
+                                if let Ok(mut cfg) = SwitcherConfig::load(&cfg_path) {
+                                    let mut changed = false;
+                                    if cfg.default_profile == name {
+                                        cfg.default_profile.clear();
+                                        changed = true;
+                                    }
+                                    let before_len = cfg.rules.len();
+                                    cfg.rules.retain(|r| r.profile != name);
+                                    if cfg.rules.len() != before_len {
+                                        changed = true;
+                                    }
+                                    if changed {
+                                        let _ = cfg.save(&cfg_path);
+                                        self.switcher.reload_rules_preserve_enabled();
+                                    }
+                                }
+                                let _ = reconcile_rules(&self.profile_dir, &cfg_path);
+                                self.switcher.reload_rules_preserve_enabled();
+                                if self.editing_name.as_deref() == Some(&name) {
+                                    self.editing_name = None;
+                                    self.edit_doc = None;
+                                }
+                                self.refresh_profiles();
+                                let msg = if refs.is_empty() {
+                                    format!("deleted {name}")
+                                } else {
+                                    format!(
+                                        "deleted {name} (cleared references: {})",
+                                        refs.join(", ")
+                                    )
+                                };
+                                self.toasts.push(msg, false);
                             }
-                            self.refresh_profiles();
-                            let msg = if refs.is_empty() {
-                                format!("deleted {name}")
-                            } else {
-                                format!("deleted {name} (was referenced by: {})", refs.join(", "))
-                            };
-                            self.toasts.push(msg, false);
+                            Err(e) => self.toasts.push(format!("delete failed: {e}"), true),
                         }
                     }
                     ConfirmPurpose::SaveOnboard(name) => {
@@ -1407,30 +1561,33 @@ impl eframe::App for OpenMadApp {
         // Closing the window quits, unless the user chose to keep running in the tray.
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             if self.close_to_tray && self.has_tray {
+                self.window_visible = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             } else {
                 // Take the icon down now so it does not linger in the tray.
                 tray::hide_icon();
+                self.switcher.stop();
                 self.sampler.stop();
             }
         }
 
         // Only pages that draw the board with live travel need it sampled.
         self.sampler.set_live_view(
-            self.screen == Screen::Hud
+            self.window_visible
+                && self.screen == Screen::Hud
                 && self.hud_view == HudView::Equipment
-                && self.tab != Tab::AppTrigger,
+                && !matches!(self.tab, Tab::AppTrigger | Tab::OtherSettings),
         );
 
-        // Periodic device identity refresh on Home screen
-        if self.screen == Screen::Home {
+        // Periodic device identity refresh on Home screen (only while visible).
+        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if self.screen == Screen::Home && self.window_visible && !is_minimized {
             ctx.request_repaint_after(Duration::from_secs(3));
-        }
-        if self.screen == Screen::Home && self.last_identity_check.elapsed() >= Duration::from_secs(3)
-        {
-            self.identity = device_identity();
-            self.last_identity_check = Instant::now();
+            if self.last_identity_check.elapsed() >= Duration::from_secs(3) {
+                self.identity = device_identity();
+                self.last_identity_check = Instant::now();
+            }
         }
 
         if self.screen == Screen::Home {
@@ -1474,7 +1631,7 @@ impl OpenMadApp {
             if proto_mismatch || self.layout_guessed {
                 egui::Frame::new()
                     .fill(Color32::from_rgba_unmultiplied(251, 146, 60, 28))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(251, 146, 60, 90)))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(251, 146, 60, 90)))
                     .inner_margin(egui::Margin::symmetric(16, 8))
                     .show(ui, |ui| {
                         if proto_mismatch {

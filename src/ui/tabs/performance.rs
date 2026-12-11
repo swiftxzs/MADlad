@@ -7,7 +7,7 @@ use crate::ui::keyboard::{
 use crate::ui::state::{PerfDraft, PerfSubtab, SharedViewRefs, TravelGaugeState};
 use crate::ui::tabs::TabAction;
 use crate::ui::theme::{
-    accent_slider, danger_btn, heading, mono, panel_frame, primary_btn, subpanel_frame,
+    accent_slider, danger_btn, mono, panel_frame, primary_btn,
     toggle_switch, ACCENT, BG, BORDER, BORDER_HI, CYAN, GOOD, INK, INK_2, INK_3, NESTED_BG,
     ON_ACCENT, PANEL_BG,
 };
@@ -56,11 +56,11 @@ fn mm_control(ui: &mut egui::Ui, val: &mut f32) {
 fn travel_arrow(p: &egui::Painter, x: f32, from: f32, to: f32, color: Color32) {
     let dir = if to >= from { 1.0 } else { -1.0 };
     let head = (to - from).abs().min(7.0);
-    let stroke = Stroke::new(3.0, color);
+    let stroke = Stroke::new(3.0_f32, color);
     p.line_segment([Pos2::new(x, from), Pos2::new(x, to - dir * head)], stroke);
     p.line_segment(
         [Pos2::new(x - 6.0, from), Pos2::new(x + 6.0, from)],
-        Stroke::new(1.5, color),
+        Stroke::new(1.5_f32, color),
     );
     p.add(egui::Shape::convex_polygon(
         vec![
@@ -76,7 +76,7 @@ fn travel_arrow(p: &egui::Painter, x: f32, from: f32, to: f32, color: Color32) {
 fn dashed_h(p: &egui::Painter, left: f32, right: f32, y: f32, color: Color32) {
     p.extend(egui::Shape::dashed_line(
         &[Pos2::new(left, y), Pos2::new(right, y)],
-        Stroke::new(1.5, color),
+        Stroke::new(1.5_f32, color),
         5.0,
         3.0,
     ));
@@ -96,7 +96,7 @@ fn draw_switch_travel(
     let p = ui.painter_at(rect);
     let radius = CornerRadius::same(6);
     p.rect_filled(rect, radius, BG);
-    p.rect_stroke(rect, radius, Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+    p.rect_stroke(rect, radius, Stroke::new(1.0_f32, BORDER), egui::StrokeKind::Inside);
 
     // The switch's travel column, with a ruler to its left and labels to its right.
     let track = Rect::from_min_max(
@@ -112,7 +112,7 @@ fn draw_switch_travel(
         let y = y_of(mm);
         p.line_segment(
             [Pos2::new(track.left() - 5.0, y), Pos2::new(track.left(), y)],
-            Stroke::new(1.0, BORDER_HI),
+            Stroke::new(1.0_f32, BORDER_HI),
         );
         p.text(
             Pos2::new(track.left() - 8.0, y),
@@ -130,7 +130,7 @@ fn draw_switch_travel(
         p.rect_filled(fill, CornerRadius::same(4), color.gamma_multiply(0.22));
         p.line_segment(
             [fill.left_bottom(), fill.right_bottom()],
-            Stroke::new(2.0, color),
+            Stroke::new(2.0_f32, color),
         );
     }
 
@@ -159,7 +159,7 @@ fn draw_switch_travel(
                     Pos2::new(x, zone.bottom()),
                     Pos2::new(x + zone.height(), zone.top()),
                 ],
-                Stroke::new(1.0, BORDER_HI),
+                Stroke::new(1.0_f32, BORDER_HI),
             );
             x += 7.0;
         }
@@ -181,7 +181,7 @@ fn draw_switch_travel(
             Pos2::new(track.left() - 4.0, act_y),
             Pos2::new(track.right() + 6.0, act_y),
         ],
-        Stroke::new(2.0, ACCENT),
+        Stroke::new(2.0_f32, ACCENT),
     );
     let act_label_y = act_y.clamp(rect.top() + 30.0, rect.bottom() - 30.0);
     p.text(
@@ -256,7 +256,7 @@ fn draw_travel_gauge(
         let (pill_bg, pill_fg) = if pressed { (ACCENT, ON_ACCENT) } else { (NESTED_BG, INK_3) };
         egui::Frame::new()
             .fill(pill_bg)
-            .stroke(Stroke::new(1.0, BORDER))
+            .stroke(Stroke::new(1.0_f32, BORDER))
             .corner_radius(CornerRadius::same(5))
             .inner_margin(egui::Margin::symmetric(8, 3))
             .show(ui, |ui| {
@@ -273,7 +273,7 @@ fn draw_travel_gauge(
     tp.rect_stroke(
         tr_rect,
         CornerRadius::same(6),
-        Stroke::new(1.0, BORDER),
+        Stroke::new(1.0_f32, BORDER),
         egui::StrokeKind::Inside,
     );
     if trace.len() >= 2 {
@@ -288,7 +288,7 @@ fn draw_travel_gauge(
                 )
             })
             .collect();
-        tp.add(egui::Shape::line(pts, Stroke::new(1.5, CYAN)));
+        tp.add(egui::Shape::line(pts, Stroke::new(1.5_f32, CYAN)));
     } else {
         tp.text(
             tr_rect.center(),
@@ -313,26 +313,6 @@ pub fn draw(
     let rows_cnt = shared.config.map(|c| c.rows).unwrap_or(5);
     let pop = shared.config.map(|c| c.populated.as_slice()).unwrap_or(&[]);
 
-    if shared.sel.is_empty() {
-        ui.vertical_centered(|ui| {
-            egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(255, 204, 0, 30))
-                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 204, 0, 100)))
-                .corner_radius(CornerRadius::same(5))
-                .inner_margin(egui::Margin::symmetric(14, 6))
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(
-                            "! Select the keys below that you want to modify - with none selected, changes apply to every key.",
-                        )
-                        .color(ACCENT)
-                        .size(12.5),
-                    );
-                });
-        });
-        ui.add_space(8.0);
-    }
-
     let mut new_focus: Option<usize> = None;
     draw_board_with_selbar(
         ui,
@@ -354,8 +334,10 @@ pub fn draw(
             let r = k / cols_cnt;
             let c = k % cols_cnt;
             actions.push(TabAction::FocusKey(Some((r, c))));
-            if let Some(prof) = shared.edit_doc {
-                draft.sync_from_profile(prof, Some(k), cols_cnt);
+            if !draft.dirty {
+                if let Some(prof) = shared.edit_doc {
+                    draft.sync_from_profile(prof, Some(k), cols_cnt);
+                }
             }
         }
     }
@@ -367,18 +349,18 @@ pub fn draw(
             (PerfSubtab::Calibration, "Calibration"),
             (PerfSubtab::Performance, "Performance"),
         ] {
-            let on = *subtab == st;
-            let btn = egui::Button::new(
-                RichText::new(title)
-                    .color(if on { ON_ACCENT } else { INK_2 })
-                    .strong(),
-            )
-            .fill(if on { ACCENT } else { Color32::TRANSPARENT })
-            .corner_radius(CornerRadius::same(5));
-            if ui.add(btn).clicked() {
+            if crate::ui::theme::segment_btn(ui, title, *subtab == st).clicked() {
                 *subtab = st;
             }
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let sel_hint = if shared.sel.is_empty() {
+                "No keys selected — changes apply to all keys".to_string()
+            } else {
+                format!("{} key(s) selected", shared.sel.len())
+            };
+            ui.label(RichText::new(sel_hint).color(INK_3).size(12.0));
+        });
     });
 
     ui.add_space(10.0);
@@ -403,62 +385,87 @@ pub fn draw(
                 _ => (None, &[][..]),
             };
 
+            let prev_act = draft.act_mm;
+            let prev_rt_on = draft.rt_enabled;
+            let prev_rt_p = draft.rt_press_mm;
+            let prev_rt_r = draft.rt_release_mm;
+
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(DIAGRAM_W);
-                    ui.label(heading("Switch travel", 15.0));
+                    crate::ui::theme::section_heading(ui, "Switch travel");
                     draw_travel_gauge(ui, focus_mm, trace, draft, gauge, dead_top, dead_bottom);
                 });
-                ui.add_space(14.0);
+                ui.add_space(16.0);
                 ui.vertical(|ui| {
-                    subpanel_frame().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(heading("Actuation point", 15.0));
+                    crate::ui::theme::section_heading(ui, "Actuation point");
+                    ui.label(
+                        RichText::new("Depth at which the key triggers. Lower is faster but more sensitive.")
+                            .color(INK_3)
+                            .size(12.0),
+                    );
+                    mm_control(ui, &mut draft.act_mm);
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    ui.horizontal(|ui| {
+                        crate::ui::theme::section_heading(ui, "Rapid Trigger");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if toggle_switch(ui, &mut draft.rt_enabled).changed() {
+                                gauge.reset();
+                            }
+                        });
+                    });
+                    ui.add_enabled_ui(draft.rt_enabled, |ui| {
                         ui.label(
-                            RichText::new("Depth at which the key triggers. Shorter responds faster but invites accidental taps.")
-                                .color(INK_3)
+                            RichText::new("Press sensitivity: downward travel to re-trigger.")
+                                .color(GOOD)
                                 .size(12.0),
                         );
-                        mm_control(ui, &mut draft.act_mm);
+                        mm_control(ui, &mut draft.rt_press_mm);
+                        ui.label(
+                            RichText::new("Release sensitivity: upward travel to reset.")
+                                .color(CYAN)
+                                .size(12.0),
+                        );
+                        mm_control(ui, &mut draft.rt_release_mm);
                     });
 
-                    subpanel_frame().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(heading("Rapid Trigger", 15.0));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if toggle_switch(ui, &mut draft.rt_enabled).changed() {
-                                    gauge.reset();
-                                }
-                            });
-                        });
-                        ui.add_enabled_ui(draft.rt_enabled, |ui| {
-                            ui.label(RichText::new("Press sensitivity: downward movement that triggers again.").color(GOOD).size(12.0));
-                            mm_control(ui, &mut draft.rt_press_mm);
-                            ui.label(RichText::new("Release sensitivity: upward movement that resets the key.").color(CYAN).size(12.0));
-                            mm_control(ui, &mut draft.rt_release_mm);
-                        });
-                    });
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(8.0);
 
-                    subpanel_frame().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(heading("Dead zones", 15.0));
-                            ui.label(mono(format!("top {dead_top:.2}  bottom {dead_bottom:.2} mm"), 12.0).color(INK_2));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.button("Edit...").clicked() {
-                                    actions.push(TabAction::OpenDeadZoneModal);
-                                }
-                            });
+                    ui.horizontal(|ui| {
+                        crate::ui::theme::section_heading(ui, "Dead zones");
+                        ui.label(
+                            mono(format!("top {dead_top:.2}  bottom {dead_bottom:.2} mm"), 12.0)
+                                .color(INK_2),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Edit...").clicked() {
+                                actions.push(TabAction::OpenDeadZoneModal);
+                            }
                         });
                     });
 
+                    if (draft.act_mm - prev_act).abs() > 1e-4
+                        || draft.rt_enabled != prev_rt_on
+                        || (draft.rt_press_mm - prev_rt_p).abs() > 1e-4
+                        || (draft.rt_release_mm - prev_rt_r).abs() > 1e-4
+                    {
+                        draft.dirty = true;
+                    }
+
+                    ui.add_space(12.0);
                     let apply_lbl = if shared.sel.is_empty() {
                         "Apply to all keys".to_string()
                     } else {
                         format!("Apply to {} selected key(s)", shared.sel.len())
                     };
                     if primary_btn(ui, &apply_lbl).clicked() {
+                        draft.dirty = false;
                         let indices: Vec<usize> = if shared.sel.is_empty() {
                             let (layout, _) = build_layout(rows_cnt, cols_cnt, pop);
                             populated_indices(&layout, cols_cnt, pop)
@@ -484,7 +491,7 @@ pub fn draw(
             });
         }
         PerfSubtab::Calibration => {
-            ui.label(RichText::new("Calibration").size(16.0).strong().color(INK));
+            crate::ui::theme::section_heading(ui, "Calibration");
             ui.add_space(6.0);
             ui.label(
                 RichText::new(
@@ -526,37 +533,41 @@ pub fn draw(
             ui.columns(2, |cols| {
                 let items: [(&str, &str, &mut bool); 6] = [
                     (
-                        "Swap WASD",
-                        "Switching WASD on will toggle the WASD press and arrow keys.",
+                        "Swap WASD and arrows",
+                        "Exchanges WASD with the arrow keys.",
                         &mut draft.wasd_switch,
                     ),
                     (
-                        "MAC",
-                        "When you switch Mac mode, the default layer is switched to MacOS Base.",
+                        "Mac mode",
+                        "Switches the default layer to Mac Base.",
                         &mut draft.mac_switch,
                     ),
                     (
                         "Win lock",
-                        "Win key will be locked.",
+                        "Disables the Windows key.",
                         &mut draft.win_lock,
                     ),
                     (
-                        "Switch to 6-key rollover",
-                        "When enabled, it will switch from all-key rollover to 6-key rollover for special scenarios.",
+                        "6-key rollover",
+                        "Switches from N-key rollover to 6-key rollover for BIOS or legacy compatibility.",
                         &mut draft.nkro_switch,
                     ),
                     (
-                        "False touch prevention mode",
-                        "Prevents accidental triggering from desk jitter or up to 0.1 mm of switch tolerance by optimising the bottom-key algorithm.",
+                        "False touch prevention",
+                        "Filters desk vibration and up to 0.1 mm of switch tolerance by optimizing bottom-out detection.",
                         &mut draft.bottom_optimize,
                     ),
-                    ("RGB area", "Vendor RGB zone flag.", &mut draft.rgb_area),
+                    (
+                        "RGB area flag",
+                        "Toggles the controller's RGB zone mode flag.",
+                        &mut draft.rgb_area,
+                    ),
                 ];
                 for (idx, (title, desc, flag)) in items.into_iter().enumerate() {
                     let col_ui = &mut cols[idx % 2];
                     col_ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_max_width(ui.available_width() - 60.0);
+                            ui.set_max_width((ui.available_width() - 60.0).max(120.0));
                             ui.label(RichText::new(title).strong().color(INK));
                             ui.label(RichText::new(desc).color(INK_3).size(12.0));
                         });

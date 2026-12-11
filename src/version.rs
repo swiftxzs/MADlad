@@ -24,6 +24,20 @@ impl Default for AppIdentity {
     }
 }
 
+fn is_valid_repo_slug(s: &str) -> bool {
+    let Some((owner, repo)) = s.split_once('/') else {
+        return false;
+    };
+    if owner.is_empty() || repo.is_empty() || repo.contains('/') {
+        return false;
+    }
+    let ok = |part: &str| {
+        part.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    };
+    ok(owner) && ok(repo)
+}
+
 fn parse_version_ini(text: &str) -> AppIdentity {
     let mut id = AppIdentity::default();
     let mut in_app = false;
@@ -43,11 +57,11 @@ fn parse_version_ini(text: &str) -> AppIdentity {
             let key = k.trim();
             let val = v.trim().to_string();
             match key {
-                "name" => id.name = val,
-                "version" => id.version = val,
-                "repo" => id.repo = val,
-                "publisher" => id.publisher = val,
-                "url" => id.url = val,
+                "name" if !val.is_empty() => id.name = val,
+                "version" if !val.is_empty() => id.version = val,
+                "repo" if is_valid_repo_slug(&val) => id.repo = val,
+                "publisher" if !val.is_empty() => id.publisher = val,
+                "url" if val.starts_with("https://") => id.url = val,
                 _ => {}
             }
         }
@@ -64,6 +78,7 @@ fn locate_external_ini() -> Option<PathBuf> {
             }
         }
     }
+    #[cfg(debug_assertions)]
     if let Ok(cwd) = std::env::current_dir() {
         let candidate = cwd.join("version.ini");
         if candidate.exists() {

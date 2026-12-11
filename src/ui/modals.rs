@@ -5,7 +5,7 @@ use crate::features::LightInfo;
 use crate::ui::state::{
     ConfirmPurpose, ModalState, TextPromptPurpose, TypedConfirmPurpose,
 };
-use crate::ui::theme::{danger_btn, primary_btn, subpanel_frame, ACCENT, GOOD, INK, INK_2, INK_3, WARN};
+use crate::ui::theme::{danger_btn, primary_btn, subpanel_frame, GOOD, INK, INK_2, INK_3, WARN};
 use crate::version::app_identity;
 
 pub enum ModalAction {
@@ -55,11 +55,31 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
     }
     let mut act = ModalAction::None;
 
+    // Dim and block clicks on background UI while a modal is open.
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("modal_backdrop"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (_rect, _resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter()
+                .rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 140));
+        });
+
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        act = match modal {
+            ModalState::ColorCalibration { before_light, .. } => {
+                ModalAction::CalClose(before_light.clone())
+            }
+            _ => ModalAction::Close,
+        };
+    }
+
     let title = match modal {
         ModalState::None => "",
-        ModalState::Settings { .. } => "Settings",
-        ModalState::ColorCalibration { .. } => "Colour calibration",
-        ModalState::DeadZone { .. } => "Dead zone setting",
+        ModalState::Settings { .. } => "Preferences",
+        ModalState::ColorCalibration { .. } => "Color calibration",
+        ModalState::DeadZone { .. } => "Dead zone settings",
         ModalState::DiagReport(_) => "Board report ready",
         ModalState::AskText { title, .. } => title.as_str(),
         ModalState::AskConfirm { title, .. } => title.as_str(),
@@ -69,6 +89,7 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
     .to_string();
 
     egui::Window::new(title)
+        .order(egui::Order::Foreground)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -138,21 +159,21 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
             } => {
                 ui.label(
                     RichText::new(
-                        "The LEDs are not colour-balanced, so the colour you ask for and the one you see differ. Pick a test colour and drag until the board matches it - it updates live.",
+                        "The LEDs are not color-balanced, so the color you ask for and the one you see differ. Pick a test color and drag until the board matches it — it updates live.",
                     )
                     .color(INK_3)
                     .size(12.5),
                 );
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Test colour").color(INK_2));
+                    ui.label(RichText::new("Test color").color(INK_2));
                     for &c in CAL_TEST_COLORS {
                         let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
                         ui.painter().rect_filled(r, CornerRadius::same(6), Color32::from_rgb(c[0], c[1], c[2]));
                         ui.painter().rect_stroke(
                             r,
                             CornerRadius::same(6),
-                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
+                            Stroke::new(1.0_f32, crate::ui::theme::BORDER_HI),
                             egui::StrokeKind::Inside,
                         );
                         if resp.clicked() {
@@ -191,8 +212,8 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
                 }
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Reset to neutral").clicked() {
-                        *gain = [1.0, 1.0, 1.0];
+                    if ui.button("Reset to defaults").clicked() {
+                        *gain = crate::protocol::DEFAULT_LED_CHANNEL_GAIN;
                         *note = "reset".into();
                         act = ModalAction::CalReset;
                     }
@@ -236,7 +257,7 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
                 });
                 ui.add_space(12.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary_btn(ui, "Complete").clicked() {
+                    if primary_btn(ui, "Apply").clicked() {
                         act = ModalAction::SaveDeadZone {
                             top_mm: *top_mm,
                             bottom_mm: *bottom_mm,
@@ -296,8 +317,9 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
                 }
                 ui.add_space(8.0);
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    let mut read_only = rep.pretty_json.as_str();
                     ui.add(
-                        egui::TextEdit::multiline(&mut rep.pretty_json.clone())
+                        egui::TextEdit::multiline(&mut read_only)
                             .font(egui::TextStyle::Monospace)
                             .desired_width(f32::INFINITY),
                     );
@@ -324,7 +346,9 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
             } => {
                 ui.label(RichText::new(label.as_str()).color(INK_2));
                 let r = ui.add(egui::TextEdit::singleline(value).desired_width(340.0));
-                r.request_focus();
+                if ui.ctx().memory(|m| m.focused().is_none()) {
+                    r.request_focus();
+                }
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.add_space(12.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -381,16 +405,18 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
                         .color(INK),
                 );
                 let r = ui.add(egui::TextEdit::singleline(input).desired_width(260.0));
-                r.request_focus();
+                if ui.ctx().memory(|m| m.focused().is_none()) {
+                    r.request_focus();
+                }
                 let matches = input.trim() == expected.as_str();
+                let enter =
+                    matches && r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.add_space(12.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn = ui.add_enabled(
-                        matches,
-                        egui::Button::new(RichText::new(ok_label.as_str()).color(crate::ui::theme::ON_ACCENT))
-                            .fill(ACCENT),
-                    );
-                    if btn.clicked() {
+                    if crate::ui::theme::primary_btn_enabled(ui, matches, ok_label.as_str())
+                        .clicked()
+                        || enter
+                    {
                         act = ModalAction::TypedConfirmAccept(purpose.clone());
                     }
                     if ui.button("Cancel").clicked() {
@@ -417,10 +443,8 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
                 });
                 ui.add_space(12.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if *pending_count > 0 {
-                        if danger_btn(ui, "Apply restore").clicked() {
-                            act = ModalAction::ApplyBackupRestore(path.clone(), backup_json.clone());
-                        }
+                    if *pending_count > 0 && danger_btn(ui, "Apply restore").clicked() {
+                        act = ModalAction::ApplyBackupRestore(path.clone(), backup_json.clone());
                     }
                     if ui.button("Close").clicked() {
                         act = ModalAction::Close;

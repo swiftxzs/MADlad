@@ -28,8 +28,11 @@
       <Component Id="App" Directory="INSTALLFOLDER" Guid="b4a9c1e8-52d3-4f7a-9c0b-6e1d8a2f4b73">
         <File Id="AppExe" Source="target\release\openmad-rs.exe" />
         <File Id="Readme" Source="README.md" />
+        <File Id="VersionIni" Source="version.ini" />
         <RegistryValue Root="HKCU" Key="Software\openmad-rs" Name="InstallDir"
                        Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RemoveRegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                             Name="openmad-rs" />
         <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="openmad-rs"
                   Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
         <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />

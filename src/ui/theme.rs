@@ -41,6 +41,8 @@ pub const DANGER: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
 pub const RADIUS_PANEL: u8 = 8;
 pub const RADIUS_CONTROL: u8 = 5;
 
+pub const LAYER_NAMES: [&str; 4] = ["Win Base", "Win Fn", "Mac Base", "Mac Fn"];
+
 const HEADING_FAMILY: &str = "heading";
 
 pub fn heading_font(size: f32) -> FontId {
@@ -50,6 +52,16 @@ pub fn heading_font(size: f32) -> FontId {
 /// Section title in the heading face.
 pub fn heading(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(heading_font(size)).color(INK)
+}
+
+/// Standard section heading (15pt heading face).
+pub fn section_heading(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.label(heading(text, 15.0));
+}
+
+/// Compact uppercase overline label (11pt muted).
+pub fn overline(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.label(RichText::new(text).size(11.0).strong().color(INK_3));
 }
 
 /// Monospace text, so live numbers do not jitter.
@@ -160,8 +172,8 @@ fn visuals() -> egui::Visuals {
     // Selection stays dim so highlighted text remains readable; primary buttons
     // and sliders opt in to the solid accent themselves.
     vis.selection.bg_fill = ACCENT_DIM;
-    vis.selection.stroke = Stroke::new(1.0, ACCENT);
-    vis.window_stroke = Stroke::new(1.0, BORDER);
+    vis.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+    vis.window_stroke = Stroke::new(1.0_f32, BORDER);
     vis.window_corner_radius = CornerRadius::same(RADIUS_PANEL);
     vis.menu_corner_radius = CornerRadius::same(6);
     vis.slider_trailing_fill = true;
@@ -171,8 +183,8 @@ fn visuals() -> egui::Visuals {
     let set = |w: &mut egui::style::WidgetVisuals, fill: Color32, border: Color32, ink: Color32| {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
-        w.bg_stroke = Stroke::new(1.0, border);
-        w.fg_stroke = Stroke::new(1.0, ink);
+        w.bg_stroke = Stroke::new(1.0_f32, border);
+        w.fg_stroke = Stroke::new(1.0_f32, ink);
         w.corner_radius = radius;
         w.expansion = 0.0;
     };
@@ -209,7 +221,7 @@ pub fn apply_theme(ctx: &egui::Context) {
 pub fn panel_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(PANEL_BG)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(CornerRadius::same(RADIUS_PANEL))
         .inner_margin(egui::Margin::same(16))
 }
@@ -217,13 +229,18 @@ pub fn panel_frame() -> egui::Frame {
 pub fn subpanel_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(NESTED_BG)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(egui::Margin::same(12))
 }
 
 pub fn primary_btn(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.add(
+    primary_btn_enabled(ui, true, label)
+}
+
+pub fn primary_btn_enabled(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
+    ui.add_enabled(
+        enabled,
         egui::Button::new(RichText::new(label).font(heading_font(13.0)).color(ON_ACCENT))
             .fill(ACCENT)
             .stroke(Stroke::NONE)
@@ -232,11 +249,32 @@ pub fn primary_btn(ui: &mut egui::Ui, label: &str) -> egui::Response {
     )
 }
 
+pub fn segment_btn(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+    let text = if selected {
+        RichText::new(label).font(heading_font(12.5)).color(ON_ACCENT)
+    } else {
+        RichText::new(label).size(12.5).color(INK_2)
+    };
+    let fill = if selected { ACCENT } else { NESTED_BG };
+    let stroke = if selected {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0_f32, BORDER)
+    };
+    ui.add(
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+            .min_size(Vec2::new(0.0, 28.0)),
+    )
+}
+
 pub fn danger_btn(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(
         egui::Button::new(RichText::new(label).color(DANGER))
             .fill(Color32::from_rgba_unmultiplied(248, 113, 113, 24))
-            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(248, 113, 113, 130)))
+            .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 130)))
             .corner_radius(CornerRadius::same(RADIUS_CONTROL))
             .min_size(Vec2::new(0.0, 32.0)),
     )
@@ -323,7 +361,7 @@ impl ToastQueue {
                         let text_col = if t.is_error { DANGER } else { INK };
                         egui::Frame::new()
                             .fill(NESTED_BG)
-                            .stroke(Stroke::new(1.0, BORDER_HI))
+                            .stroke(Stroke::new(1.0_f32, BORDER_HI))
                             .corner_radius(CornerRadius::same(6))
                             .inner_margin(egui::Margin::symmetric(14, 9))
                             .show(ui, |ui| {

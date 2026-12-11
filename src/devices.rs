@@ -187,7 +187,9 @@ pub fn load_unlocked(path: &Path) {
     };
     for v in parsed.unlocked {
         if let Some(n) = v.as_u64() {
-            s.insert(n as u16);
+            if let Ok(pid) = u16::try_from(n) {
+                s.insert(pid);
+            }
         } else if let Some(txt) = v.as_str() {
             let trimmed = txt.trim();
             let parsed_id = if let Some(hex_part) = trimmed

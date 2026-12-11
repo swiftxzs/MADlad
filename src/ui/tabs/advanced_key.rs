@@ -15,9 +15,9 @@ use crate::ui::theme::{
 
 fn key_box_btn(ui: &mut egui::Ui, label: &str, picking: bool) -> egui::Response {
     let border = if picking {
-        Stroke::new(2.0, ACCENT)
+        Stroke::new(2.0_f32, ACCENT)
     } else {
-        Stroke::new(1.0, BORDER)
+        Stroke::new(1.0_f32, BORDER)
     };
     ui.add(
         egui::Button::new(RichText::new(label).color(INK))
@@ -87,16 +87,17 @@ pub fn draw(
     if let Some(k) = clicked_board_key {
         let r = (k / cols_cnt) as u8;
         let c = (k % cols_cnt) as u8;
+        let cur_layer = *shared.layer;
         let kc = shared
             .config
-            .and_then(|cfg| cfg.layers.first())
+            .and_then(|cfg| cfg.layers.get(cur_layer).or_else(|| cfg.layers.first()))
             .and_then(|rows| rows.get(r as usize))
             .and_then(|row| row.get(c as usize))
             .map(|cell| cell.kc)
             .unwrap_or(0);
 
         let handled = match (adv_edit.as_mut(), adv_slot.as_ref()) {
-            (Some(AdvEdit::Rs { k1, k2, .. }), Some(AdvSlotPick::Key1)) => {
+            (Some(AdvEdit::Rs { k1, .. }), Some(AdvSlotPick::Key1)) => {
                 *k1 = Some((r, c, kc));
                 true
             }
@@ -125,13 +126,8 @@ pub fn draw(
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Layer").color(INK_3));
-        for (i, lname) in ["Win Base", "Win Fn", "Mac Base", "Mac Fn"].iter().enumerate() {
-            let on = *shared.layer == i;
-            let btn = egui::Button::new(
-                RichText::new(*lname).color(if on { crate::ui::theme::ON_ACCENT } else { INK_2 }),
-            )
-            .fill(if on { ACCENT } else { Color32::from_rgba_unmultiplied(255, 255, 255, 14) });
-            if ui.add(btn).clicked() {
+        for (i, lname) in crate::ui::theme::LAYER_NAMES.iter().enumerate() {
+            if crate::ui::theme::segment_btn(ui, lname, *shared.layer == i).clicked() {
                 *shared.layer = i;
             }
         }
@@ -140,19 +136,7 @@ pub fn draw(
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
         for &st in &AdvSubtab::ALL {
-            let on = *subtab == st;
-            let disabled = st == AdvSubtab::Tgl;
-            let btn = egui::Button::new(
-                RichText::new(st.title())
-                    .color(if on { crate::ui::theme::ON_ACCENT } else { INK_2 })
-                    .strong(),
-            )
-            .fill(if on { ACCENT } else { Color32::TRANSPARENT })
-            .corner_radius(CornerRadius::same(5));
-            let resp = ui.add_enabled(!disabled, btn);
-            if disabled {
-                resp.on_disabled_hover_text("This controller has no toggle command");
-            } else if resp.clicked() {
+            if crate::ui::theme::segment_btn(ui, st.title(), *subtab == st).clicked() {
                 *subtab = st;
                 *adv_edit = None;
                 *adv_slot = None;
@@ -162,10 +146,11 @@ pub fn draw(
 
     ui.add_space(10.0);
 
+    let active_layer = *shared.layer;
     let key_name_rc = |r: u8, c: u8| -> String {
         shared
             .config
-            .and_then(|cfg| cfg.layers.first())
+            .and_then(|cfg| cfg.layers.get(active_layer).or_else(|| cfg.layers.first()))
             .and_then(|rows| rows.get(r as usize))
             .and_then(|row| row.get(c as usize))
             .map(|cell| cap_legend(cell.kc))
@@ -177,13 +162,13 @@ pub fn draw(
             let mut close_editor = false;
             let title = match ed {
                 AdvEdit::Rs { .. } => "Rappy Snappy (RS)",
-                AdvEdit::Socd { .. } => "Sappy Tnappy (SOCD)",
-                AdvEdit::Mt { .. } => "Hold/Click (MT) Key Magnetic Axis Advanced Keys",
+                AdvEdit::Socd { .. } => "SOCD (Snap Tap)",
+                AdvEdit::Mt { .. } => "Mod-Tap (MT)",
                 AdvEdit::Dks { .. } => "Dynamic Key Stroke (DKS)",
             };
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).size(15.0).strong().color(INK));
+                crate::ui::theme::section_heading(ui, title);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if primary_btn(ui, "Save").clicked() {
                         match ed {
@@ -206,7 +191,7 @@ pub fn draw(
                                         key1_col: k1c,
                                         key2_row: k2r,
                                         key2_col: k2c,
-                                        layer: 0,
+                                        layer: active_layer as u8,
                                     }));
                                     close_editor = true;
                                 } else {
@@ -233,7 +218,7 @@ pub fn draw(
                                         key1_col: k1c,
                                         key2_row: k2r,
                                         key2_col: k2c,
-                                        layer: 0,
+                                        layer: active_layer as u8,
                                     }));
                                     close_editor = true;
                                 } else {
@@ -590,14 +575,6 @@ pub fn draw(
 
         // List view
         match *subtab {
-            AdvSubtab::Tgl => {
-                ui.label(RichText::new("Not available on this keyboard.").strong().color(INK));
-                ui.label(
-                    RichText::new("This board's controller has no toggle command.")
-                        .color(INK_3)
-                        .size(12.5),
-                );
-            }
             AdvSubtab::Rs | AdvSubtab::Socd => {
                 let want_rs = *subtab == AdvSubtab::Rs;
                 let filtered: Vec<&AdvancedKey> = aks
@@ -637,14 +614,14 @@ pub fn draw(
                                     if ui.button("Edit").clicked() {
                                         let kc1 = shared
                                             .config
-                                            .and_then(|c| c.layers.first())
+                                            .and_then(|c| c.layers.get(a.layer as usize).or_else(|| c.layers.first()))
                                             .and_then(|rows| rows.get(a.key1_row as usize))
                                             .and_then(|row| row.get(a.key1_col as usize))
                                             .map(|cell| cell.kc)
                                             .unwrap_or(0);
                                         let kc2 = shared
                                             .config
-                                            .and_then(|c| c.layers.first())
+                                            .and_then(|c| c.layers.get(a.layer as usize).or_else(|| c.layers.first()))
                                             .and_then(|rows| rows.get(a.key2_row as usize))
                                             .and_then(|row| row.get(a.key2_col as usize))
                                             .map(|cell| cell.kc)
@@ -684,9 +661,12 @@ pub fn draw(
 
                 ui.add_space(10.0);
                 if ui
-                    .add_sized([ui.available_width(), 38.0], egui::Button::new("+ Add button"))
+                    .add_sized([ui.available_width(), 34.0], egui::Button::new("+ Add binding"))
                     .clicked()
                 {
+                    if total_bound >= 20 {
+                        actions.push(TabAction::Toast("advanced key limit (20) reached".into(), true));
+                    } else {
                     let used: BTreeSet<u8> = aks.iter().map(|a| a.index).collect();
                     if let Some(free) = (0u8..16).find(|i| !used.contains(i)) {
                         *adv_edit = if want_rs {
@@ -710,6 +690,7 @@ pub fn draw(
                         *adv_slot = None;
                     } else {
                         actions.push(TabAction::Toast("no free slot".into(), true));
+                    }
                     }
                 }
             }
@@ -743,9 +724,12 @@ pub fn draw(
                 }
                 ui.add_space(10.0);
                 if ui
-                    .add_sized([ui.available_width(), 38.0], egui::Button::new("+ Add button"))
+                    .add_sized([ui.available_width(), 34.0], egui::Button::new("+ Add binding"))
                     .clicked()
                 {
+                    if total_bound >= 20 {
+                        actions.push(TabAction::Toast("advanced key limit (20) reached".into(), true));
+                    } else {
                     let used: BTreeSet<u8> = tds.iter().map(|t| t.index).collect();
                     if let Some(free) = (0u8..16).find(|i| !used.contains(i)) {
                         *adv_edit = Some(AdvEdit::Mt {
@@ -757,6 +741,7 @@ pub fn draw(
                         *adv_slot = None;
                     } else {
                         actions.push(TabAction::Toast("no free slot".into(), true));
+                    }
                     }
                 }
             }
@@ -799,9 +784,12 @@ pub fn draw(
                 }
                 ui.add_space(10.0);
                 if ui
-                    .add_sized([ui.available_width(), 38.0], egui::Button::new("+ Add button"))
+                    .add_sized([ui.available_width(), 34.0], egui::Button::new("+ Add binding"))
                     .clicked()
                 {
+                    if total_bound >= 20 {
+                        actions.push(TabAction::Toast("advanced key limit (20) reached".into(), true));
+                    } else {
                     let used: BTreeSet<u8> = dkss.iter().map(|d| d.index).collect();
                     if let Some(free) = (0u8..16).find(|i| !used.contains(i)) {
                         *adv_edit = Some(AdvEdit::Dks {
@@ -816,6 +804,7 @@ pub fn draw(
                         *adv_slot = None;
                     } else {
                         actions.push(TabAction::Toast("no free slot".into(), true));
+                    }
                     }
                 }
             }

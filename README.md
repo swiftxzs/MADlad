@@ -1,91 +1,63 @@
 # openmad-rs
 
-A configurator for Madlions HE magnetic-switch keyboards, in native Rust and egui.
-One window, no local web server, no browser.
+Native Rust + egui configurator and local driver for Madlions Hall-effect keyboards on Windows. No browser, no local web server, no network access.
 
-> **This is a fork of [OpenMAD](https://github.com/acciaw/OpenMAD) by Acciaw.** It is
-> a rewrite of the original Python app in Rust, with a redesigned interface. The
-> protocol work and the profile format come from OpenMAD. This is an unofficial
-> project, not affiliated with or endorsed by Acciaw or Madlions.
+> Fork of [OpenMAD](https://github.com/acciaw/OpenMAD) by Acciaw, rewritten in Rust. Protocol definitions and profile format originate from OpenMAD. Unofficial project, not affiliated with or endorsed by Acciaw or Madlions.
+>
+> **Use at your own risk.** Back up your keyboard first (`openmad-rs backup` or **Device → Take backup**).
 
 ## Features
 
-- Per-key actuation, Rapid Trigger and dead zones
-- Key remapping, macros and advanced keys
-- Lighting control, which can be hidden
-- Profiles, with automatic switching per application
-- Tray support, off by default for the close button
+- Per-key actuation, Rapid Trigger, dead zones, and live switch-travel graph
+- Multi-layer key remapping, onboard macros (M1–M16), and advanced keys (DKS, Mod-Tap, Rappy Snappy, SOCD)
+- Global and per-key RGB lighting with LED channel calibration (can be hidden for non-RGB boards)
+- Named profiles with automatic per-application switching (volatile RAM writes by default; explicit flash save)
+- Optional system-tray background mode and per-user Windows MSI installer
 
-Windows only has been tried.
+## Build & Run
 
-> **Use at your own risk.** Reading has been checked on a MAD68 HE (0x1057,
-> protocol 9). **Writing to a keyboard has not been tested.** Run `backup` first.
+```powershell
+cargo build --release
+target\release\openmad-rs.exe
+```
 
-## Build and run
+### CLI Options & Commands
 
-    cargo build --release
-    target\release\openmad-rs.exe
+- `--minimized` — start hidden in the system tray
+- `--no-tray` — disable the tray icon (closing the window quits)
+- `--dry-run` — log auto-switch decisions without writing to the keyboard
+- `--interval <secs>` — live telemetry polling interval (default `0.03`, clamped to `0.005..=60.0`)
+- `backup` — write a full read-only onboard backup JSON to `backups/`
+- `restore <file> [--apply] [--force]` — diff or restore a backup JSON (`--force` allows restore when no USB serial is present)
 
-Options: `--minimized`, `--no-tray`, `--dry-run` (log profile switches without
-writing). Commands: `backup`, `restore <file> [--apply]`.
-
-Quit the original OpenMAD first: two apps switching profiles on one keyboard
-will overwrite each other.
+Quit the original Python OpenMAD before running `openmad-rs` so both apps do not write to the keyboard concurrently.
 
 ## Installer
 
-    powershell -ExecutionPolicy Bypass -File installer\build.ps1
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\build.ps1
+```
 
-writes `dist\openmad-rs-<version>-x64.msi`. It installs for the current user only,
-into `%LOCALAPPDATA%\Programs\openmad-rs`, with a Start menu shortcut. Needs the
-WiX v5 .NET tool to build. The MSI is not code-signed.
+Outputs `dist\openmad-rs-<version>-x64.msi` (requires the WiX v5 .NET tool). Installs per-user into `%LOCALAPPDATA%\Programs\openmad-rs` with a Start Menu shortcut and cleans up the `Run` startup registry entry on uninstall. The MSI is unsigned.
 
-## Closing the window
+## Tray & Resource Use
 
-Closing the window quits the app. To keep it running in the tray so profile
-switching continues, tick **App > Keep running in the tray when I close the window**.
+Closing the window exits by default. To keep auto-switching active in the tray, enable **App (Preferences) → Keep running in the tray when I close the window**.
 
-## Resource use
+- Live key travel polls only while the window is visible and on a board tab.
+- Polling slows down when unfocused and pauses completely when minimized, hidden in the tray, or on non-board tabs.
+- All HID access is serialized through a single worker thread.
 
-Key travel is read continuously only while the window is in front, slowly when it
-is visible behind another app, and not at all when it is minimised, in the tray,
-or on a page that does not show it.
+## Appearance & Data
 
-## Look
+- Uses `Inter` and `JetBrains Mono` if installed or placed in a `fonts\` folder next to the executable; falls back to `Segoe UI` and `Consolas`.
+- Non-RGB keyboards: enable **App (Preferences) → Hide RGB lighting**. Profiles retain their lighting fields.
+- Data directory: `%APPDATA%\OpenMAD` (compatible with upstream OpenMAD profiles and backups). Override with `OPENMAD_DATA_DIR`. Debug builds launched from a source checkout use the checkout directory.
 
-The interface follows Wootility's design language. It uses Inter and JetBrains
-Mono if they are installed or placed in a `fonts` folder next to the exe
-(`Inter-Regular.ttf`, `Inter-SemiBold.ttf`, `JetBrainsMono-Regular.ttf`), and
-Segoe UI and Consolas otherwise.
+## Supported Keyboards
 
-Keyboards without RGB: tick "Hide RGB lighting" under App (bottom left). It only
-hides the controls; profiles keep their lighting settings.
-
-## Data
-
-Profiles and settings live in `%APPDATA%\OpenMAD`, in the same format as the
-original, so nothing is lost by the rename. When started from this source
-folder, they live in the folder itself. `OPENMAD_DATA_DIR` overrides both.
-
-## Differences from the original
-
-- No update check and no network access: upstream releases are the Python app, so
-  an update from there would replace this one. Install a new MSI to update.
-- If the firmware reports no switch positions at all, the standard 65% / 60%
-  layout is assumed.
-
-## Supported keyboards
-
-The boards in [`src/devices.rs`](src/devices.rs) (vendor id 0x373B). Most of the
-table was filled from the device list of Madlions' web configurator and has not
-been tried on the hardware, although the app allows writing to all of them.
-Writing stays locked if the firmware reports a protocol version other than 9.
-A board that is not listed opens read-only.
+Defined in [`src/devices.rs`](src/devices.rs) (VID `0x373B`). Writing is locked if a board is unlisted or reports a protocol version other than `9`, unless explicitly unlocked under **Device**.
 
 ## License
 
-[GNU General Public License v3.0](LICENSE), the same as OpenMAD.
-
-Original work: OpenMAD, copyright its authors. This version was modified in
-December 2026: ported to Rust and egui, interface redesigned, update check removed,
-and keyboard table extended.
+[GNU General Public License v3.0](LICENSE).

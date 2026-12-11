@@ -44,7 +44,7 @@ pub const BRIGHTNESS_MAX: u8 = 210;
 pub const DEFAULT_EFFECT_SPEED: u8 = 128;
 pub const DEFAULT_EFFECT_COLOUR: (u8, u8, u8) = (255, 255, 255);
 pub const ANIMATED_EFFECTS: &[u8] = &[6, 7, 8, 9, 11, 13, 19, 23, 26, 28, 31, 36, 39];
-pub const COLOUR_EFFECTS: &[u8] = &[2, 3, 4, 5, 6, 7, 8, 9, 11, 26, 28, 31, 36];
+pub const COLOUR_EFFECTS: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 26, 28, 31, 36];
 
 pub const TRAVEL_UNIT_MM: f32 = 0.01;
 pub const TRAVEL_MAX_RAW: u16 = 0xFFFF;
@@ -472,22 +472,30 @@ fn apply_gain(value: u8, gain: f32) -> u8 {
     ((value as f32 * gain).round() as i32).clamp(0, 255) as u8
 }
 
-pub fn encode_rgb(r: u8, g: u8, b: u8) -> [u8; 3] {
-    let [gr, gg, gb] = get_led_gain();
-    // LED_CHANNEL_ORDER == "RGB"
-    [apply_gain(r, gr), apply_gain(g, gg), apply_gain(b, gb)]
+pub fn encode_rgb_with_gain(r: u8, g: u8, b: u8, gain: [f32; 3]) -> [u8; 3] {
+    [apply_gain(r, gain[0]), apply_gain(g, gain[1]), apply_gain(b, gain[2])]
 }
 
-pub fn decode_rgb(data: &[u8]) -> (u8, u8, u8) {
-    let [gr, gg, gb] = get_led_gain();
-    let inv = |v: u8, gain: f32| -> u8 {
-        if gain > 0.0 {
-            ((v as f32 / gain).round() as i32).clamp(0, 255) as u8
+pub fn encode_rgb(r: u8, g: u8, b: u8) -> [u8; 3] {
+    encode_rgb_with_gain(r, g, b, get_led_gain())
+}
+
+pub fn decode_rgb_with_gain(data: &[u8], gain: [f32; 3]) -> (u8, u8, u8) {
+    if data.len() < 3 {
+        return (0, 0, 0);
+    }
+    let inv = |v: u8, g: f32| -> u8 {
+        if g > 0.0 {
+            ((v as f32 / g).round() as i32).clamp(0, 255) as u8
         } else {
             v
         }
     };
-    (inv(data[0], gr), inv(data[1], gg), inv(data[2], gb))
+    (inv(data[0], gain[0]), inv(data[1], gain[1]), inv(data[2], gain[2]))
+}
+
+pub fn decode_rgb(data: &[u8]) -> (u8, u8, u8) {
+    decode_rgb_with_gain(data, get_led_gain())
 }
 
 pub fn travel_to_mm(raw: u16) -> f32 {
@@ -504,6 +512,9 @@ pub fn travel_bytes(mm: f32) -> [u8; 2] {
 }
 
 pub fn travel_from_bytes(data: &[u8]) -> f32 {
+    if data.len() < 2 {
+        return 0.0;
+    }
     travel_to_mm(u16::from_be_bytes([data[0], data[1]]))
 }
 
@@ -518,11 +529,15 @@ pub fn build(cmd: Cmd, payload: &[u8]) -> Result<[u8; REPORT_SIZE], String> {
 }
 
 pub fn build_vendor(cmd: Cmd, sub: Vendor, payload: &[u8]) -> Result<[u8; REPORT_SIZE], String> {
-    let mut full = Vec::with_capacity(2 + payload.len());
-    full.push(CUSTOM_CHANNEL);
-    full.push(sub as u8);
-    full.extend_from_slice(payload);
-    build(cmd, &full)
+    if payload.len() + 2 > MAX_PAYLOAD {
+        return Err(format!("payload {} exceeds {}", payload.len() + 2, MAX_PAYLOAD));
+    }
+    let mut buf = [0u8; REPORT_SIZE];
+    buf[0] = cmd as u8;
+    buf[PAYLOAD_OFFSET] = CUSTOM_CHANNEL;
+    buf[PAYLOAD_OFFSET + 1] = sub as u8;
+    buf[PAYLOAD_OFFSET + 2..PAYLOAD_OFFSET + 2 + payload.len()].copy_from_slice(payload);
+    Ok(buf)
 }
 
 pub fn build_buffer_read(cmd: Cmd, offset: u16, size: u8) -> Result<[u8; REPORT_SIZE], String> {
@@ -538,12 +553,13 @@ pub fn build_buffer_write(cmd: Cmd, offset: u16, data: &[u8]) -> Result<[u8; REP
         return Err(format!("data {} exceeds {}", data.len(), MAX_BUFFER_CHUNK));
     }
     let [hi, lo] = offset.to_be_bytes();
-    let mut full = Vec::with_capacity(3 + data.len());
-    full.push(hi);
-    full.push(lo);
-    full.push(data.len() as u8);
-    full.extend_from_slice(data);
-    build(cmd, &full)
+    let mut buf = [0u8; REPORT_SIZE];
+    buf[0] = cmd as u8;
+    buf[PAYLOAD_OFFSET] = hi;
+    buf[PAYLOAD_OFFSET + 1] = lo;
+    buf[PAYLOAD_OFFSET + 2] = data.len() as u8;
+    buf[PAYLOAD_OFFSET + 3..PAYLOAD_OFFSET + 3 + data.len()].copy_from_slice(data);
+    Ok(buf)
 }
 
 #[derive(Debug, Clone)]

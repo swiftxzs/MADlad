@@ -9,12 +9,13 @@ use crate::features::{
     KeyboardFeature, LightInfo, MacroStep, TapDance, DKS_ACTION_COUNT, DKS_ACTION_SIZE,
 };
 use crate::protocol::{
-    build, build_buffer_read, build_buffer_write, build_vendor, decode_rgb, encode_rgb,
-    keymap_size, travel_bytes, travel_from_bytes, AdvancedKeyMode, Cmd, FlashOp, Reply, SubField,
-    Vendor, ACTUATION_ENTRY_V2, BRIGHTNESS_MAX, BULK_FLASH_OP_AT, BULK_OFFSET_AT, BULK_READ_DATA_AT,
-    BULK_SIZE_AT, BULK_WRITE_DATA_AT, CUSTOM_CHANNEL, KEYCODE_SIZE, KNOWN_PROTOCOL_VERSION,
-    MAX_ACTUATION_READ, MAX_ACTUATION_WRITE, MAX_BUFFER_CHUNK, MAX_PAYLOAD, MAX_RT_READ,
-    MAX_RT_WRITE, RAPID_TRIGGER_ENTRY_V2, REPORT_SIZE, USAGE, USAGE_PAGE, VENDOR_ID,
+    build, build_buffer_read, build_buffer_write, build_vendor, decode_rgb, decode_rgb_with_gain,
+    encode_rgb, encode_rgb_with_gain, get_led_gain, keymap_size, travel_bytes, travel_from_bytes,
+    AdvancedKeyMode, Cmd, FlashOp, Reply, SubField, Vendor, ACTUATION_ENTRY_V2, BRIGHTNESS_MAX,
+    BULK_FLASH_OP_AT, BULK_OFFSET_AT, BULK_READ_DATA_AT, BULK_SIZE_AT, BULK_WRITE_DATA_AT,
+    CUSTOM_CHANNEL, KEYCODE_SIZE, KNOWN_PROTOCOL_VERSION, MAX_ACTUATION_READ, MAX_ACTUATION_WRITE,
+    MAX_BUFFER_CHUNK, MAX_PAYLOAD, MAX_RT_READ, MAX_RT_WRITE, RAPID_TRIGGER_ENTRY_V2, REPORT_SIZE,
+    USAGE, USAGE_PAGE, VENDOR_ID,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,18 +73,22 @@ pub fn find_interfaces() -> Result<Vec<HidInterfaceInfo>, String> {
     Ok(list)
 }
 
+fn in_bootloader_with(api: &HidApi) -> bool {
+    api.device_list()
+        .any(|d| d.vendor_id() == VENDOR_ID && devices::is_bootloader_pid(d.product_id()))
+}
+
 pub fn in_bootloader() -> bool {
     let Ok(api) = HidApi::new() else {
         return false;
     };
-    let found = api
-        .device_list()
-        .any(|d| d.vendor_id() == VENDOR_ID && devices::is_bootloader_pid(d.product_id()));
-    found
+    in_bootloader_with(&api)
 }
 
-pub fn find_config_interface(product_id: Option<u16>) -> Result<HidInterfaceInfo, String> {
-    let api = HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
+fn find_config_interface_with(
+    api: &HidApi,
+    product_id: Option<u16>,
+) -> Result<HidInterfaceInfo, String> {
     let mut candidates: Vec<HidInterfaceInfo> = api
         .device_list()
         .filter(|d| {
@@ -99,7 +104,7 @@ pub fn find_config_interface(product_id: Option<u16>) -> Result<HidInterfaceInfo
         .collect();
 
     if candidates.is_empty() {
-        if in_bootloader() {
+        if in_bootloader_with(api) {
             return Err(
                 "keyboard is in BOOTLOADER mode -- unplug and replug it to return to normal operation."
                     .to_string(),
@@ -113,6 +118,11 @@ pub fn find_config_interface(product_id: Option<u16>) -> Result<HidInterfaceInfo
 
     candidates.sort_by(|a, b| (a.product_id, a.path.as_bytes()).cmp(&(b.product_id, b.path.as_bytes())));
     Ok(candidates.remove(0))
+}
+
+pub fn find_config_interface(product_id: Option<u16>) -> Result<HidInterfaceInfo, String> {
+    let api = HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
+    find_config_interface_with(&api, product_id)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -150,8 +160,8 @@ pub struct Mad68 {
 
 impl Mad68 {
     pub fn open(opts: OpenOptions) -> Result<Self, String> {
-        let iface = find_config_interface(opts.product_id)?;
         let api = HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
+        let iface = find_config_interface_with(&api, opts.product_id)?;
         let dev = api
             .open_path(&iface.path)
             .map_err(|e| format!("could not open HID device: {e}"))?;
@@ -199,6 +209,19 @@ impl Mad68 {
         self.protocol_version_cached
     }
 
+    /// Temporarily permits an unverified single-key write probe on the already-open
+    /// handle so diagnostics never open a second concurrent HID handle.
+    pub(crate) fn with_write_probe_override<R>(&mut self, f: impl FnOnce(&Mad68) -> R) -> R {
+        let prev_writes = self.writes;
+        let prev_unverified = self.allow_unverified;
+        self.writes = true;
+        self.allow_unverified = true;
+        let res = f(self);
+        self.writes = prev_writes;
+        self.allow_unverified = prev_unverified;
+        res
+    }
+
     pub fn firmware_verified(&self) -> bool {
         self.protocol_version_cached == Some(KNOWN_PROTOCOL_VERSION)
     }
@@ -221,20 +244,53 @@ impl Mad68 {
         (0..rows).flat_map(move |r| (0..cols).map(move |c| (r, c)))
     }
 
-    fn check_packet(&self, packet: &[u8; REPORT_SIZE]) -> Result<(), String> {
+    pub(crate) fn check_packet(&self, packet: &[u8; REPORT_SIZE]) -> Result<(), String> {
+        Self::check_packet_policy(
+            packet,
+            self.writes,
+            self.dangerous,
+            self.allow_unverified,
+            self.firmware_verified(),
+            self.spec.verified,
+            self.protocol_version_cached,
+            &self.spec.name,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn check_packet_policy(
+        packet: &[u8; REPORT_SIZE],
+        writes: bool,
+        dangerous: bool,
+        allow_unverified: bool,
+        firmware_verified: bool,
+        spec_verified: bool,
+        protocol_version_cached: Option<u16>,
+        board_name: &str,
+    ) -> Result<(), String> {
         let cmd = Cmd::from_u8(packet[0])
             .ok_or_else(|| format!("refusing to send unknown command {:#04x}", packet[0]))?;
+
+        if cmd == Cmd::Unhandled {
+            return Err("refusing to send Cmd::Unhandled (0xFF)".to_string());
+        }
 
         let vendor_sub = if matches!(cmd, Cmd::GetKeyboardValue | Cmd::SetKeyboardValue)
             && packet[1] == CUSTOM_CHANNEL
         {
-            Vendor::from_u8(packet[2])
+            let sub = Vendor::from_u8(packet[2]).ok_or_else(|| {
+                format!(
+                    "refusing to send unknown vendor sub-command {:#04x}",
+                    packet[2]
+                )
+            })?;
+            Some(sub)
         } else {
             None
         };
 
         if let Some(sub) = vendor_sub {
-            if sub.is_dangerous() && !self.dangerous {
+            if sub.is_dangerous() && !dangerous {
                 return Err(format!(
                     "vendor sub-command {} is destructive (calibration / reset / firmware flash) and needs dangerous=true.",
                     sub.name()
@@ -242,34 +298,46 @@ impl Mad68 {
             }
         }
 
-        if cmd == Cmd::VialPrefix
-            && packet[1] == Vendor::ENTRY_OP
-            && packet[2] == Vendor::TapDanceSet as u8
-            && !self.writes
-        {
-            return Err(
-                "writing a hold/click (tap dance) binding mutates onboard memory and this handle is read-only."
-                    .to_string(),
-            );
-        }
+        let is_vial_write = if cmd == Cmd::VialPrefix {
+            if packet[1] == Vendor::ENTRY_OP {
+                match packet[2] {
+                    x if x == Vendor::TapDanceGet as u8 => false,
+                    x if x == Vendor::TapDanceSet as u8 => true,
+                    other => {
+                        return Err(format!(
+                            "refusing to send unknown VialPrefix entry op {:#04x}",
+                            other
+                        ));
+                    }
+                }
+            } else {
+                return Err(format!(
+                    "refusing to send unknown VialPrefix sub-command {:#04x}",
+                    packet[1]
+                ));
+            }
+        } else {
+            false
+        };
 
-        if cmd.is_dangerous() && !self.dangerous {
+        let is_write = cmd.is_write() || is_vial_write;
+
+        if cmd.is_dangerous() && !dangerous {
             return Err(format!(
                 "{:?} wipes onboard state or reboots to bootloader; needs dangerous=true.",
                 cmd
             ));
         }
 
-        if cmd.is_write()
-            && self.writes
-            && !self.allow_unverified
-            && !(self.firmware_verified() && self.spec.verified)
+        if is_write
+            && writes
+            && !allow_unverified
+            && !(firmware_verified && spec_verified)
         {
-            let got = self
-                .protocol_version_cached
+            let got = protocol_version_cached
                 .map(|v| v.to_string())
                 .unwrap_or_else(|| "no answer".to_string());
-            let why = if !self.firmware_verified() {
+            let why = if !firmware_verified {
                 format!(
                     "it reports protocol version {}, and this driver's packet layouts were only confirmed against version {}",
                     got, KNOWN_PROTOCOL_VERSION
@@ -277,7 +345,7 @@ impl Mad68 {
             } else {
                 format!(
                     "the {} has never been run against this driver -- its support is inferred from sharing a controller with a board that has",
-                    self.spec.name
+                    board_name
                 )
             };
             return Err(format!(
@@ -286,7 +354,7 @@ impl Mad68 {
             ));
         }
 
-        if cmd.is_write() && !self.writes {
+        if is_write && !writes {
             return Err(format!(
                 "{:?} mutates onboard memory and this handle is read-only.",
                 cmd
@@ -296,18 +364,49 @@ impl Mad68 {
         Ok(())
     }
 
+    fn check_key_coords(&self, row: u8, col: u8) -> Result<(), String> {
+        if (row as usize) >= self.spec.rows || (col as usize) >= self.spec.cols {
+            return Err(format!(
+                "key ({}, {}) out of bounds for {} ({}x{})",
+                row, col, self.spec.name, self.spec.rows, self.spec.cols
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_layer(&self, layer: u8) -> Result<(), String> {
+        if (layer as usize) >= self.spec.layers {
+            return Err(format!(
+                "layer {} out of bounds for {} ({} layers)",
+                layer, self.spec.name, self.spec.layers
+            ));
+        }
+        Ok(())
+    }
+
     pub fn send(&self, packet: [u8; REPORT_SIZE]) -> Result<Reply, String> {
         self.check_packet(&packet)?;
 
         let mut out_buf = [0u8; REPORT_SIZE + 1];
         out_buf[0] = 0x00;
         out_buf[1..].copy_from_slice(&packet);
-        self.dev
+        let written = self
+            .dev
             .write(&out_buf)
             .map_err(|e| format!("HID write failed: {e}"))?;
+        if written != out_buf.len() {
+            return Err(format!(
+                "HID partial write: sent {} of {} bytes",
+                written,
+                out_buf.len()
+            ));
+        }
 
         let want = packet[0];
-        let want_vendor: Option<(u8, Option<u8>)> = if packet[1] == CUSTOM_CHANNEL {
+        let want_vendor: Option<(u8, Option<u8>)> = if (want == Cmd::GetKeyboardValue as u8
+            || want == Cmd::SetKeyboardValue as u8)
+            && packet[1] == CUSTOM_CHANNEL
+        {
             Some((packet[1], Some(packet[2])))
         } else if want == Cmd::CustomGetValue as u8 || want == Cmd::CustomSetValue as u8 {
             Some((packet[1], None))
@@ -322,10 +421,8 @@ impl Mad68 {
             if now >= deadline {
                 break;
             }
-            let remaining = (deadline - now).as_millis().min(i32::MAX as u128) as i32;
-            if remaining <= 0 {
-                break;
-            }
+            let remaining_ms = (deadline - now).as_millis();
+            let remaining = remaining_ms.clamp(1, i32::MAX as u128) as i32;
             let n = self
                 .dev
                 .read_timeout(&mut in_buf, remaining)
@@ -333,9 +430,14 @@ impl Mad68 {
             if n == 0 {
                 continue;
             }
+            if n < REPORT_SIZE {
+                return Err(format!(
+                    "HID truncated read: got {} of {} bytes",
+                    n, REPORT_SIZE
+                ));
+            }
             let mut raw = [0u8; REPORT_SIZE];
-            let copy_len = n.min(REPORT_SIZE);
-            raw[..copy_len].copy_from_slice(&in_buf[..copy_len]);
+            raw.copy_from_slice(&in_buf[..REPORT_SIZE]);
             let reply = Reply::new(raw);
 
             let matches = if reply.command_id() != want {
@@ -418,7 +520,11 @@ impl Mad68 {
         let mut out = Vec::with_capacity(size);
         while out.len() < size {
             let want = MAX_BUFFER_CHUNK.min(size - out.len());
-            let pkt = build_buffer_read(cmd, (base + out.len()) as u16, want as u8)?;
+            let off = base
+                .checked_add(out.len())
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| format!("buffer read offset overflow at base={base} len={}", out.len()))?;
+            let pkt = build_buffer_read(cmd, off, want as u8)?;
             let reply = self.send(pkt)?;
             let chunk = reply.buffer_data();
             if chunk.is_empty() {
@@ -437,8 +543,11 @@ impl Mad68 {
 
     pub fn write_buffer(&self, cmd: Cmd, data: &[u8], base: usize) -> Result<(), String> {
         for (i, chunk) in data.chunks(MAX_BUFFER_CHUNK).enumerate() {
-            let off = base + i * MAX_BUFFER_CHUNK;
-            let pkt = build_buffer_write(cmd, off as u16, chunk)?;
+            let off = base
+                .checked_add(i * MAX_BUFFER_CHUNK)
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| format!("buffer write offset overflow at base={base} chunk={i}"))?;
+            let pkt = build_buffer_write(cmd, off, chunk)?;
             self.send(pkt)?;
         }
         Ok(())
@@ -462,12 +571,16 @@ impl Mad68 {
     }
 
     pub fn read_keycode(&self, layer: u8, row: u8, col: u8) -> Result<u16, String> {
+        self.check_layer(layer)?;
+        self.check_key_coords(row, col)?;
         let r = self.cmd(Cmd::DynamicKeymapGetKeycode, &[layer, row, col])?;
         let p = r.payload();
         Ok(u16::from_be_bytes([p[3], p[4]]))
     }
 
     pub fn write_keycode(&self, layer: u8, row: u8, col: u8, keycode: u16) -> Result<(), String> {
+        self.check_layer(layer)?;
+        self.check_key_coords(row, col)?;
         let [hi, lo] = keycode.to_be_bytes();
         self.cmd(Cmd::DynamicKeymapSetKeycode, &[layer, row, col, hi, lo])?;
         Ok(())
@@ -481,17 +594,20 @@ impl Mad68 {
     // HE features (single)
 
     pub fn read_actuation_mm(&self, row: u8, col: u8) -> Result<f32, String> {
+        self.check_key_coords(row, col)?;
         let r = self.vendor_get(Vendor::OneTogTh, &[row, col])?;
         Ok(travel_from_bytes(&r.payload()[4..6]))
     }
 
     pub fn write_actuation_mm(&self, row: u8, col: u8, mm: f32) -> Result<(), String> {
+        self.check_key_coords(row, col)?;
         let tb = travel_bytes(mm);
         self.vendor_set(Vendor::OneTogTh, &[row, col, tb[0], tb[1]])?;
         Ok(())
     }
 
     pub fn read_rapid_trigger(&self, row: u8, col: u8) -> Result<RapidTrigger, String> {
+        self.check_key_coords(row, col)?;
         let r = self.vendor_get(Vendor::OneRt, &[row, col])?;
         let p = r.payload();
         Ok(RapidTrigger {
@@ -504,6 +620,7 @@ impl Mad68 {
     }
 
     pub fn write_rapid_trigger(&self, rt: &RapidTrigger) -> Result<(), String> {
+        self.check_key_coords(rt.row, rt.col)?;
         let rel = travel_bytes(rt.release_mm);
         let prs = travel_bytes(rt.press_mm);
         self.vendor_set(
@@ -542,6 +659,14 @@ impl Mad68 {
         data: &[u8],
         flash_op: FlashOp,
     ) -> Result<(), String> {
+        let start = BULK_WRITE_DATA_AT - 1;
+        if data.len() > MAX_PAYLOAD - start {
+            return Err(format!(
+                "bulk_write payload {} exceeds max {}",
+                data.len(),
+                MAX_PAYLOAD - start
+            ));
+        }
         let mut payload = [0u8; MAX_PAYLOAD];
         payload[0] = CUSTOM_CHANNEL;
         payload[1] = sub as u8;
@@ -550,7 +675,6 @@ impl Mad68 {
         payload[BULK_OFFSET_AT] = lo;
         payload[BULK_SIZE_AT - 1] = count;
         payload[BULK_FLASH_OP_AT - 1] = flash_op as u8;
-        let start = BULK_WRITE_DATA_AT - 1;
         payload[start..start + data.len()].copy_from_slice(data);
         self.send(build(Cmd::SetKeyboardValue, &payload)?)?;
         Ok(())
@@ -561,7 +685,11 @@ impl Mad68 {
         let mut out = Vec::with_capacity(total);
         while out.len() < total {
             let want = MAX_ACTUATION_READ.min(total - out.len());
-            let pkt = self.bulk_request(Vendor::BufferTogTh, (offset + out.len()) as u16, want as u8)?;
+            let off = offset
+                .checked_add(out.len())
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| "actuation bulk read offset overflow".to_string())?;
+            let pkt = self.bulk_request(Vendor::BufferTogTh, off, want as u8)?;
             let reply = self.send(pkt)?;
             let span = want * ACTUATION_ENTRY_V2;
             let data = &reply.raw[BULK_READ_DATA_AT..BULK_READ_DATA_AT + span];
@@ -581,8 +709,12 @@ impl Mad68 {
         let mut out = Vec::with_capacity(total);
         while out.len() < total {
             let want = MAX_RT_READ.min(total - out.len());
-            let base = offset + out.len();
-            let pkt = self.bulk_request(Vendor::BufferRt, base as u16, want as u8)?;
+            let base = offset
+                .checked_add(out.len())
+                .ok_or_else(|| "rapid trigger bulk read offset overflow".to_string())?;
+            let off = u16::try_from(base)
+                .map_err(|_| "rapid trigger bulk read offset overflow".to_string())?;
+            let pkt = self.bulk_request(Vendor::BufferRt, off, want as u8)?;
             let reply = self.send(pkt)?;
             let span = want * RAPID_TRIGGER_ENTRY_V2;
             let data = &reply.raw[BULK_READ_DATA_AT..BULK_READ_DATA_AT + span];
@@ -607,21 +739,42 @@ impl Mad68 {
         offset: usize,
         flash_op: FlashOp,
     ) -> Result<usize, String> {
+        let end_key = offset
+            .checked_add(values.len())
+            .ok_or_else(|| "actuation bulk write range overflow".to_string())?;
+        if end_key > self.total_keys() {
+            return Err(format!(
+                "actuation bulk write range {}..{} exceeds {} keys",
+                offset,
+                end_key,
+                self.total_keys()
+            ));
+        }
         let mut packets = 0;
         let mut i = 0;
         while i < values.len() {
             let end = (i + MAX_ACTUATION_WRITE).min(values.len());
             let chunk = &values[i..end];
-            let mut data = Vec::with_capacity(chunk.len() * 2);
-            for &v in chunk {
-                data.extend_from_slice(&travel_bytes(v));
+            let mut data = [0u8; MAX_ACTUATION_WRITE * 2];
+            for (j, &v) in chunk.iter().enumerate() {
+                let tb = travel_bytes(v);
+                data[j * 2] = tb[0];
+                data[j * 2 + 1] = tb[1];
             }
+            let off = u16::try_from(offset + i)
+                .map_err(|_| "actuation bulk write offset overflow".to_string())?;
+            // Only trigger flash erase/write on the final chunk to avoid N flash cycles per commit.
+            let op = if end == values.len() {
+                flash_op
+            } else {
+                FlashOp::Normal
+            };
             self.bulk_write(
                 Vendor::BufferTogTh,
-                (offset + i) as u16,
+                off,
                 chunk.len() as u8,
-                &data,
-                flash_op,
+                &data[..chunk.len() * 2],
+                op,
             )?;
             packets += 1;
             i = end;
@@ -635,23 +788,46 @@ impl Mad68 {
         offset: usize,
         flash_op: FlashOp,
     ) -> Result<usize, String> {
+        let end_key = offset
+            .checked_add(specs.len())
+            .ok_or_else(|| "rapid trigger bulk write range overflow".to_string())?;
+        if end_key > self.total_keys() {
+            return Err(format!(
+                "rapid trigger bulk write range {}..{} exceeds {} keys",
+                offset,
+                end_key,
+                self.total_keys()
+            ));
+        }
         let mut packets = 0;
         let mut i = 0;
         while i < specs.len() {
             let end = (i + MAX_RT_WRITE).min(specs.len());
             let chunk = &specs[i..end];
-            let mut data = Vec::with_capacity(chunk.len() * 5);
-            for rt in chunk {
-                data.push(if rt.enabled { 1 } else { 0 });
-                data.extend_from_slice(&travel_bytes(rt.release_mm));
-                data.extend_from_slice(&travel_bytes(rt.press_mm));
+            let mut data = [0u8; MAX_RT_WRITE * 5];
+            for (j, rt) in chunk.iter().enumerate() {
+                let rel = travel_bytes(rt.release_mm);
+                let prs = travel_bytes(rt.press_mm);
+                let b = j * 5;
+                data[b] = if rt.enabled { 1 } else { 0 };
+                data[b + 1] = rel[0];
+                data[b + 2] = rel[1];
+                data[b + 3] = prs[0];
+                data[b + 4] = prs[1];
             }
+            let off = u16::try_from(offset + i)
+                .map_err(|_| "rapid trigger bulk write offset overflow".to_string())?;
+            let op = if end == specs.len() {
+                flash_op
+            } else {
+                FlashOp::Normal
+            };
             self.bulk_write(
                 Vendor::BufferRt,
-                (offset + i) as u16,
+                off,
                 chunk.len() as u8,
-                &data,
-                flash_op,
+                &data[..chunk.len() * 5],
+                op,
             )?;
             packets += 1;
             i = end;
@@ -668,16 +844,26 @@ impl Mad68 {
         let mut out = Vec::with_capacity(count);
         while out.len() < count {
             let want = Self::MAX_TELEMETRY_READ.min(count - out.len());
+            let off = offset
+                .checked_add(out.len())
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| "telemetry bulk read offset overflow".to_string())?;
             let mut last_err = String::new();
             let mut reply_opt = None;
             for _attempt in 0..3 {
-                let pkt = self.bulk_request(sub, (offset + out.len()) as u16, want as u8)?;
+                let pkt = self.bulk_request(sub, off, want as u8)?;
                 match self.send(pkt) {
                     Ok(r) => {
                         reply_opt = Some(r);
                         break;
                     }
-                    Err(e) => last_err = e,
+                    Err(e) => {
+                        let is_timeout = e.contains("timed out");
+                        last_err = e;
+                        if !is_timeout {
+                            break;
+                        }
+                    }
                 }
             }
             let reply = reply_opt.ok_or(last_err)?;
@@ -853,37 +1039,43 @@ impl Mad68 {
     const MAX_RGB_PER_PACKET: usize = (REPORT_SIZE - 5) / 3;
 
     pub fn read_key_colors(&self, row: u8, col: u8, count: usize) -> Result<Vec<[u8; 3]>, String> {
+        self.check_key_coords(row, col)?;
         let n = count.min(Self::MAX_RGB_PER_PACKET);
         let r = self.send(build(
             Cmd::CustomGetValue,
             &[Vendor::GetCustomLamplight as u8, row, col, n as u8],
         )?)?;
+        let gain = get_led_gain();
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
             let base = 5 + i * 3;
-            let (red, green, blue) = decode_rgb(&r.raw[base..base + 3]);
+            let (red, green, blue) = decode_rgb_with_gain(&r.raw[base..base + 3], gain);
             out.push([red, green, blue]);
         }
         Ok(out)
     }
 
     pub fn write_key_colors(&self, row: u8, col: u8, colors: &[[u8; 3]]) -> Result<(), String> {
+        self.check_key_coords(row, col)?;
         if colors.len() > Self::MAX_RGB_PER_PACKET {
             return Err(format!(
-                "at most {} colours per packet, got {}",
+                "at most {} colors per packet, got {}",
                 Self::MAX_RGB_PER_PACKET,
                 colors.len()
             ));
         }
-        let mut body = Vec::with_capacity(4 + colors.len() * 3);
-        body.push(Vendor::SetCustomLamplight as u8);
-        body.push(row);
-        body.push(col);
-        body.push(colors.len() as u8);
-        for &[r, g, b] in colors {
-            body.extend_from_slice(&encode_rgb(r, g, b));
+        let gain = get_led_gain();
+        let mut body = [0u8; 4 + Self::MAX_RGB_PER_PACKET * 3];
+        body[0] = Vendor::SetCustomLamplight as u8;
+        body[1] = row;
+        body[2] = col;
+        body[3] = colors.len() as u8;
+        for (i, &[r, g, b]) in colors.iter().enumerate() {
+            let enc = encode_rgb_with_gain(r, g, b, gain);
+            let off = 4 + i * 3;
+            body[off..off + 3].copy_from_slice(&enc);
         }
-        self.send(build(Cmd::CustomSetValue, &body)?)?;
+        self.send(build(Cmd::CustomSetValue, &body[..4 + colors.len() * 3])?)?;
         Ok(())
     }
 
@@ -1082,8 +1274,14 @@ impl Mad68 {
                 }
             }
             let keep = &current[pos..];
-            let take = keep.len().min(tail.len());
-            tail[..take].copy_from_slice(&keep[..take]);
+            if keep.len() > tail.len() {
+                return Err(format!(
+                    "macros exceed buffer when preserving tail slots ({} bytes needed, {} available)",
+                    body.len() + keep.len(),
+                    size
+                ));
+            }
+            tail[..keep.len()].copy_from_slice(keep);
         }
 
         body.extend_from_slice(&tail);
@@ -1091,19 +1289,17 @@ impl Mad68 {
     }
 
     pub fn write_macro_slot(&self, index: usize, steps: Vec<MacroStep>) -> Result<(), String> {
-        let count = self.macro_count()? as usize;
-        if index >= count {
+        let mut macros = self.read_macro_steps()?;
+        if index >= macros.len() {
             return Err(format!(
                 "macro index {} out of range 0..{}",
                 index,
-                count.saturating_sub(1)
+                macros.len().saturating_sub(1)
             ));
         }
-        let mut macros = self.read_macro_steps()?;
-        if index < macros.len() {
-            macros[index] = steps;
-        }
-        self.write_macro_steps(&macros, true)
+        macros[index] = steps;
+        // `macros` already holds every slot returned by `read_macro_steps()`, so no tail needs preserving.
+        self.write_macro_steps(&macros, false)
     }
 
     pub fn commit_to_flash(&self) -> Result<(), String> {

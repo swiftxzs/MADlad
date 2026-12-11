@@ -40,17 +40,6 @@ impl Tab {
         Self::AppTrigger,
         Self::OtherSettings,
     ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::ChangeKeySetting => "Change Key Setting",
-            Self::LightingSetting => "Lighting Setting",
-            Self::Performance => "Performance",
-            Self::AdvancedKey => "Advanced Key",
-            Self::AppTrigger => "App Trigger",
-            Self::OtherSettings => "Settings",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,21 +53,19 @@ pub enum PerfSubtab {
 pub enum AdvSubtab {
     Dks,
     Mt,
-    Tgl,
     Rs,
     Socd,
 }
 
 impl AdvSubtab {
-    pub const ALL: [Self; 5] = [Self::Dks, Self::Mt, Self::Tgl, Self::Rs, Self::Socd];
+    pub const ALL: [Self; 4] = [Self::Dks, Self::Mt, Self::Rs, Self::Socd];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Dks => "Dynamic Key Stroke (DKS)",
-            Self::Mt => "Hold/Click (MT)",
-            Self::Tgl => "Toggle Switch (TGL)",
+            Self::Mt => "Mod-Tap (MT)",
             Self::Rs => "Rappy Snappy (RS)",
-            Self::Socd => "Sappy Tnappy (SOCD)",
+            Self::Socd => "SOCD (Snap Tap)",
         }
     }
 }
@@ -235,12 +222,13 @@ impl Default for LightingDraft {
 
 impl LightingDraft {
     pub fn sync_from_profile(&mut self, prof: &Profile) {
+        let has_light = prof.light.is_some();
         let li = prof.light.clone().unwrap_or_default();
         self.effect = li.effect;
         self.effect_num_str = li.effect.to_string();
         self.speed = if li.speed >= 1 { li.speed } else { 128 };
         self.brightness = li.brightness;
-        if li.r == 0 && li.g == 0 && li.b == 0 {
+        if !has_light && li.r == 0 && li.g == 0 && li.b == 0 {
             self.r = 255;
             self.g = 255;
             self.b = 255;
@@ -271,6 +259,7 @@ pub struct PerfDraft {
     pub rgb_area: bool,
     pub game_mode: u8,
     pub last_sel_key: Option<usize>,
+    pub dirty: bool,
 }
 
 impl Default for PerfDraft {
@@ -288,12 +277,14 @@ impl Default for PerfDraft {
             rgb_area: false,
             game_mode: 0,
             last_sel_key: None,
+            dirty: false,
         }
     }
 }
 
 impl PerfDraft {
     pub fn sync_from_profile(&mut self, prof: &Profile, sel_key: Option<usize>, cols: usize) {
+        self.dirty = false;
         if let Some(i) = sel_key {
             let r = i / cols;
             let c = i % cols;

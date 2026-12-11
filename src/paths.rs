@@ -4,12 +4,40 @@ use std::path::PathBuf;
 const DATA_FOLDER: &str = "OpenMAD";
 
 pub fn is_dev_checkout() -> bool {
-    if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join("Cargo.toml").exists() && cwd.join("src").join("protocol.rs").exists() {
-            return true;
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(cwd) = std::env::current_dir() {
+            if cwd.join("Cargo.toml").exists() && cwd.join("src").join("protocol.rs").exists() {
+                return true;
+            }
         }
     }
     false
+}
+
+/// Crash-safe file write via a sibling temporary file + rename.
+pub fn atomic_write(path: &std::path::Path, content: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_file_name(format!(".{file_name}.{pid}.{nanos}.tmp"));
+    std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 pub fn data_dir() -> PathBuf {
@@ -35,7 +63,9 @@ pub fn data_dir() -> PathBuf {
         }
     }
     if let Ok(home) = std::env::var("USERPROFILE") {
-        return PathBuf::from(home).join("AppData").join("Roaming").join(app_name);
+        if !home.is_empty() {
+            return PathBuf::from(home).join("AppData").join("Roaming").join(app_name);
+        }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }

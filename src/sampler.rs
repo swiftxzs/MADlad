@@ -1,9 +1,10 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::backup::{ADVANCED_KEY_SLOTS, DKS_SLOTS};
@@ -92,11 +93,8 @@ pub fn write_onboard(name: &str) -> OnboardState {
         committed_utc: Some(Utc::now().to_rfc3339()),
     };
     let p = onboard_path();
-    if let Some(parent) = p.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     if let Ok(text) = serde_json::to_string_pretty(&state) {
-        let _ = std::fs::write(p, text);
+        let _ = crate::paths::atomic_write(&p, text.as_bytes());
     }
     state
 }
@@ -106,7 +104,7 @@ pub struct KeyTelemetry {
     pub i: usize,
     pub row: usize,
     pub col: usize,
-    pub name: String,
+    pub name: Arc<str>,
     pub adc: u16,
     pub rest: u16,
     pub delta: i32,
@@ -359,7 +357,10 @@ pub fn read_full_config(kb: &mut Mad68) -> Result<FullConfig, String> {
         Err(_) => (Vec::new(), false),
     };
 
-    let proto_version = kb.protocol_version().unwrap_or(0);
+    let proto_version = kb
+        .firmware_version()
+        .or_else(|| kb.protocol_version().ok())
+        .unwrap_or(0);
     let key_colors = kb.read_all_key_colors().unwrap_or_default();
     let light = kb.read_light_info().ok();
     let box_light = kb.read_box_light().ok();
@@ -383,6 +384,12 @@ pub fn read_full_config(kb: &mut Mad68) -> Result<FullConfig, String> {
         key_colors: !key_colors.is_empty(),
     };
 
+    let macro_count = if macros_ok {
+        macros.len().min(u8::MAX as usize) as u8
+    } else {
+        kb.macro_count().unwrap_or(0)
+    };
+
     Ok(FullConfig {
         actuation,
         rapid_trigger,
@@ -400,7 +407,7 @@ pub fn read_full_config(kb: &mut Mad68) -> Result<FullConfig, String> {
         macros,
         protocol_version: proto_version,
         protocol_version_known: proto_version == KNOWN_PROTOCOL_VERSION,
-        macro_count: kb.macro_count().unwrap_or(0),
+        macro_count,
         macro_buffer_size: kb.macro_buffer_size().unwrap_or(0),
         board: spec.name.clone(),
         product_id: spec.product_id,
@@ -611,12 +618,7 @@ pub fn build_and_save_diagnostic_report(
     }
 
     let write_probe = if with_write_probe {
-        let probe_kb = Mad68::open(OpenOptions {
-            writes: true,
-            allow_unverified: true,
-            ..Default::default()
-        })?;
-        run_write_probe(&probe_kb)
+        kb.with_write_probe_override(run_write_probe)
     } else {
         WriteProbeResult {
             ran: false,
@@ -749,36 +751,52 @@ pub fn build_and_save_diagnostic_report(
 /// keyboard, or with the reason there is none, so no caller is left waiting.
 type JobFn = Box<dyn FnOnce(Result<&mut Mad68, String>) + Send>;
 
+enum JobMsg {
+    Run(JobFn),
+    Stop,
+}
+
+const JOB_QUEUE_CAPACITY: usize = 64;
+
 pub struct Sampler {
     profile_dir: PathBuf,
     interval: Duration,
     stop: Arc<AtomicBool>,
-    snapshot: Arc<Mutex<Snapshot>>,
+    snapshot: Arc<Mutex<Arc<Snapshot>>>,
     focus: Arc<Mutex<Option<(usize, usize)>>>,
-    focus_trace: Arc<Mutex<Vec<f32>>>,
+    focus_trace: Arc<Mutex<VecDeque<f32>>>,
     active_profile: Arc<Mutex<Option<String>>>,
     reset_flag: Arc<AtomicBool>,
-    job_tx: mpsc::Sender<JobFn>,
-    job_rx: Arc<Mutex<mpsc::Receiver<JobFn>>>,
-    repaint_cb: Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>,
+    keymap_dirty: Arc<AtomicBool>,
+    job_tx: mpsc::SyncSender<JobMsg>,
+    job_rx: Mutex<Option<mpsc::Receiver<JobMsg>>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+    repaint_cb: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
     window: AtomicIsize,
     live_view: AtomicBool,
 }
 
 impl Sampler {
     pub fn new(profile_dir: PathBuf, interval_secs: f32) -> Self {
-        let (job_tx, job_rx) = mpsc::channel();
+        let (job_tx, job_rx) = mpsc::sync_channel(JOB_QUEUE_CAPACITY);
+        let safe_interval = if interval_secs.is_finite() {
+            interval_secs.clamp(0.005, 60.0)
+        } else {
+            0.03
+        };
         Self {
             profile_dir,
-            interval: Duration::from_secs_f32(interval_secs.max(0.005)),
+            interval: Duration::from_secs_f32(safe_interval),
             stop: Arc::new(AtomicBool::new(false)),
-            snapshot: Arc::new(Mutex::new(Snapshot::default())),
+            snapshot: Arc::new(Mutex::new(Arc::new(Snapshot::default()))),
             focus: Arc::new(Mutex::new(None)),
-            focus_trace: Arc::new(Mutex::new(Vec::new())),
+            focus_trace: Arc::new(Mutex::new(VecDeque::with_capacity(FOCUS_TRACE_LEN + 1))),
             active_profile: Arc::new(Mutex::new(None)),
             reset_flag: Arc::new(AtomicBool::new(false)),
+            keymap_dirty: Arc::new(AtomicBool::new(false)),
             job_tx,
-            job_rx: Arc::new(Mutex::new(job_rx)),
+            job_rx: Mutex::new(Some(job_rx)),
+            worker: Mutex::new(None),
             repaint_cb: Arc::new(Mutex::new(None)),
             window: AtomicIsize::new(0),
             live_view: AtomicBool::new(true),
@@ -786,7 +804,7 @@ impl Sampler {
     }
 
     pub fn set_repaint_callback<F: Fn() + Send + Sync + 'static>(&self, cb: F) {
-        *self.repaint_cb.lock().unwrap() = Some(Box::new(cb));
+        *self.repaint_cb.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(cb));
     }
 
     /// The app window, so sampling can slow down when it is not being looked at.
@@ -800,32 +818,52 @@ impl Sampler {
     }
 
     pub fn start(self: &Arc<Self>) {
+        let mut guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_some() {
+            return;
+        }
+        let Some(rx) = self.job_rx.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return;
+        };
         let me = Arc::clone(self);
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("mad68-sampler".into())
-            .spawn(move || me.run())
+            .spawn(move || me.run(rx))
             .expect("spawn sampler thread");
+        *guard = Some(handle);
     }
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        let _ = self.job_tx.try_send(JobMsg::Stop);
     }
 
-    pub fn snapshot(&self) -> Snapshot {
-        self.snapshot.lock().unwrap().clone()
+    pub fn stop_and_join(&self) {
+        self.stop();
+        if let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = handle.join();
+        }
+    }
+
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        Arc::clone(&self.snapshot.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub fn set_focus(&self, pos: Option<(usize, usize)>) {
-        *self.focus.lock().unwrap() = pos;
-        self.focus_trace.lock().unwrap().clear();
+        *self.focus.lock().unwrap_or_else(|e| e.into_inner()) = pos;
+        self.focus_trace.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     pub fn set_active_profile(&self, name: Option<String>) {
-        *self.active_profile.lock().unwrap() = name;
+        *self.active_profile.lock().unwrap_or_else(|e| e.into_inner()) = name;
     }
 
     pub fn reset_ranges(&self) {
         self.reset_flag.store(true, Ordering::Relaxed);
+    }
+
+    pub fn refresh_keymap(&self) {
+        self.keymap_dirty.store(true, Ordering::Relaxed);
     }
 
     pub fn submit<T, F>(&self, f: F) -> Result<T, String>
@@ -837,9 +875,15 @@ impl Sampler {
         let job: JobFn = Box::new(move |kb| {
             let _ = tx.send(kb.and_then(f));
         });
-        self.job_tx
-            .send(job)
-            .map_err(|_| "device thread stopped".to_string())?;
+        match self.job_tx.try_send(JobMsg::Run(job)) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                return Err("device job queue is full; try again".to_string());
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("device thread stopped".to_string());
+            }
+        }
         rx.recv_timeout(Duration::from_secs(30))
             .map_err(|_| "device thread did not respond".to_string())?
     }
@@ -851,18 +895,30 @@ impl Sampler {
         C: FnOnce(Result<T, String>) + Send + 'static,
     {
         let job: JobFn = Box::new(move |kb| on_done(kb.and_then(f)));
-        if let Err(mpsc::SendError(job)) = self.job_tx.send(job) {
-            job(Err("device unavailable".into()));
+        match self.job_tx.try_send(JobMsg::Run(job)) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(JobMsg::Run(job))) => {
+                job(Err("device busy (queue full)".into()));
+            }
+            Err(mpsc::TrySendError::Disconnected(JobMsg::Run(job))) => {
+                job(Err("device unavailable".into()));
+            }
+            _ => {}
         }
     }
 
-    fn drain_jobs(&self, kb: &mut Mad68) {
+    fn drain_jobs(&self, rx: &mpsc::Receiver<JobMsg>, kb: &mut Mad68) {
         let mut ran = false;
-        {
-            let rx = self.job_rx.lock().unwrap();
-            while let Ok(job) = rx.try_recv() {
-                job(Ok(&mut *kb));
-                ran = true;
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                JobMsg::Run(job) => {
+                    job(Ok(&mut *kb));
+                    ran = true;
+                }
+                JobMsg::Stop => {
+                    self.stop.store(true, Ordering::Relaxed);
+                    break;
+                }
             }
         }
         if ran {
@@ -871,22 +927,32 @@ impl Sampler {
     }
 
     /// Sleeps for `timeout`, or less if a job arrives, which is then run.
-    fn wait_for_job(&self, kb: &mut Mad68, timeout: Duration) {
-        let job = self.job_rx.lock().unwrap().recv_timeout(timeout);
-        if let Ok(job) = job {
-            job(Ok(&mut *kb));
-            self.drain_jobs(kb);
-            self.notify_ui();
+    fn wait_for_job(&self, rx: &mpsc::Receiver<JobMsg>, kb: &mut Mad68, timeout: Duration) {
+        if let Ok(msg) = rx.recv_timeout(timeout) {
+            match msg {
+                JobMsg::Run(job) => {
+                    job(Ok(&mut *kb));
+                    self.drain_jobs(rx, kb);
+                    self.notify_ui();
+                }
+                JobMsg::Stop => {
+                    self.stop.store(true, Ordering::Relaxed);
+                }
+            }
         }
     }
 
-    fn fail_pending_jobs(&self, reason: &str) {
+    fn fail_pending_jobs(&self, rx: &mpsc::Receiver<JobMsg>, reason: &str) {
         let mut ran = false;
-        {
-            let rx = self.job_rx.lock().unwrap();
-            while let Ok(job) = rx.try_recv() {
-                job(Err(format!("device unavailable: {reason}")));
-                ran = true;
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                JobMsg::Run(job) => {
+                    job(Err(format!("device unavailable: {reason}")));
+                    ran = true;
+                }
+                JobMsg::Stop => {
+                    self.stop.store(true, Ordering::Relaxed);
+                }
             }
         }
         if ran {
@@ -895,13 +961,38 @@ impl Sampler {
     }
 
     fn detect_active_profile(&self, kb: &mut Mad68) -> Option<String> {
+        let live_act = kb.read_actuation_bulk(0, None).ok()?;
+        let live_rt = kb.read_rapid_trigger_bulk(0, None).ok()?;
+        let rows = kb.matrix_rows();
+        let cols = kb.matrix_cols();
         for name in available_profiles(&self.profile_dir) {
             let p = self.profile_dir.join(format!("{name}.json"));
-            if let Ok(prof) = Profile::load(&p) {
-                if let Ok(plan) = prof.plan(kb, false) {
-                    if plan.is_empty() {
-                        return Some(name);
-                    }
+            let Ok(prof) = Profile::load(&p) else {
+                continue;
+            };
+            // Quick in-memory check against live actuation + rapid trigger before doing
+            // any full HID diff, avoiding N full HID sweeps on connect.
+            let act_match = live_act.iter().enumerate().all(|(i, &cur)| {
+                let (r, c) = (i / cols, i % cols);
+                (prof.actuation_for(r, c) - cur).abs() <= 1e-4
+            });
+            if !act_match {
+                continue;
+            }
+            let rt_match = live_rt.iter().enumerate().all(|(i, cur)| {
+                let (r, c) = (i / cols, i % cols);
+                let want = prof.rapid_trigger_for(r, c);
+                cur.enabled == want.enabled
+                    && (cur.press_mm - want.press_mm).abs() <= 1e-4
+                    && (cur.release_mm - want.release_mm).abs() <= 1e-4
+            });
+            if !rt_match {
+                continue;
+            }
+            let _ = rows;
+            if let Ok(plan) = prof.plan(kb, false) {
+                if plan.is_empty() {
+                    return Some(name);
                 }
             }
         }
@@ -909,12 +1000,17 @@ impl Sampler {
     }
 
     fn notify_ui(&self) {
-        if let Some(ref cb) = *self.repaint_cb.lock().unwrap() {
+        let cb = self
+            .repaint_cb
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(cb) = cb {
             cb();
         }
     }
 
-    fn run(&self) {
+    fn run(&self, rx: mpsc::Receiver<JobMsg>) {
         let mut backoff_secs = 1u64;
         while !self.stop.load(Ordering::Relaxed) {
             let session = Mad68::open(OpenOptions {
@@ -922,45 +1018,67 @@ impl Sampler {
                 ..Default::default()
             })
             .and_then(|mut kb| {
-                if self.active_profile.lock().unwrap().is_none() {
+                if self
+                    .active_profile
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_none()
+                {
                     let detected = self.detect_active_profile(&mut kb);
                     if detected.is_some() {
-                        *self.active_profile.lock().unwrap() = detected;
+                        *self.active_profile.lock().unwrap_or_else(|e| e.into_inner()) = detected;
                     }
                 }
-                self.sample_loop(&mut kb, &mut backoff_secs)
+                self.sample_loop(&rx, &mut kb, &mut backoff_secs)
             });
 
             // Covers both "could not open" and "stopped answering mid-session".
             if let Err(err) = session {
                 {
-                    let mut snap = self.snapshot.lock().unwrap();
-                    *snap = Snapshot {
+                    let mut snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                    *snap = Arc::new(Snapshot {
                         error: Some(err.clone()),
                         connected: false,
                         profiles: available_profiles(&self.profile_dir),
-                        active_profile: self.active_profile.lock().unwrap().clone(),
+                        active_profile: self
+                            .active_profile
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone(),
                         ..Default::default()
-                    };
+                    });
                 }
-                self.fail_pending_jobs(&err);
+                self.fail_pending_jobs(&rx, &err);
                 self.notify_ui();
-                let sleep_for = Duration::from_secs(backoff_secs);
-                let start = Instant::now();
-                while !self.stop.load(Ordering::Relaxed) && start.elapsed() < sleep_for {
-                    self.fail_pending_jobs(&err);
-                    std::thread::sleep(Duration::from_millis(100));
+                let deadline = Instant::now() + Duration::from_secs(backoff_secs);
+                while !self.stop.load(Ordering::Relaxed) {
+                    let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                        break;
+                    };
+                    match rx.recv_timeout(rem) {
+                        Ok(JobMsg::Run(job)) => {
+                            job(Err(format!("device unavailable: {err}")));
+                            self.notify_ui();
+                        }
+                        Ok(JobMsg::Stop) => {
+                            self.stop.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            self.stop.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                    }
                 }
                 backoff_secs = (backoff_secs * 2).min(10);
             }
         }
+        // Fulfill the JobFn contract: never leave callers waiting on shutdown.
+        self.fail_pending_jobs(&rx, "sampler stopped");
     }
 
-    fn sample_loop(&self, kb: &mut Mad68, backoff_secs: &mut u64) -> Result<(), String> {
-        let rows = kb.matrix_rows();
-        let cols = kb.matrix_cols();
-        let total = kb.total_keys();
-
+    fn read_key_names(kb: &Mad68, rows: usize, cols: usize, total: usize) -> Result<Vec<Arc<str>>, String> {
         let keymap = kb.read_keymap()?;
         let mut names = Vec::with_capacity(total);
         for r in 0..rows {
@@ -971,9 +1089,24 @@ impl Sampler {
                 } else {
                     0
                 };
-                names.push(label(kc));
+                names.push(Arc::from(label(kc)));
             }
         }
+        Ok(names)
+    }
+
+    fn sample_loop(
+        &self,
+        rx: &mpsc::Receiver<JobMsg>,
+        kb: &mut Mad68,
+        backoff_secs: &mut u64,
+    ) -> Result<(), String> {
+        let rows = kb.matrix_rows();
+        let cols = kb.matrix_cols();
+        let total = kb.total_keys();
+
+        let mut names = Self::read_key_names(kb, rows, cols, total)?;
+        let fallback_name: Arc<str> = Arc::from("?");
         let calibration = kb.read_calibration_status().unwrap_or_else(|_| vec![1; total]);
         let mut baseline: Vec<u16> = Vec::new();
         let mut observed_range: Vec<i32> = Vec::new();
@@ -991,7 +1124,16 @@ impl Sampler {
         let mut last_heartbeat = Instant::now();
 
         while !self.stop.load(Ordering::Relaxed) {
-            self.drain_jobs(kb);
+            self.drain_jobs(rx, kb);
+            if self.stop.load(Ordering::Relaxed) {
+                break;
+            }
+
+            if self.keymap_dirty.swap(false, Ordering::Relaxed) {
+                if let Ok(fresh) = Self::read_key_names(kb, rows, cols, total) {
+                    names = fresh;
+                }
+            }
 
             // The first sweep always runs: it is how the UI learns it is connected.
             let pace = if count == 0 {
@@ -1007,13 +1149,15 @@ impl Sampler {
                     idle = true;
                     last_heartbeat = Instant::now();
                     {
-                        let mut snap = self.snapshot.lock().unwrap();
-                        snap.sample_hz = 0.0;
-                        snap.focus = None;
-                        for key in &mut snap.keys {
+                        let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut next = (**guard).clone();
+                        next.sample_hz = 0.0;
+                        next.focus = None;
+                        for key in &mut next.keys {
                             key.travel = 0.0;
                             key.mm = 0.0;
                         }
+                        *guard = Arc::new(next);
                     }
                     shown.clear();
                     self.notify_ui();
@@ -1023,7 +1167,7 @@ impl Sampler {
                     kb.read_trip_mm(0, 0)?;
                     last_heartbeat = Instant::now();
                 }
-                self.wait_for_job(kb, IDLE_WAIT);
+                self.wait_for_job(rx, kb, IDLE_WAIT);
                 continue;
             }
             if idle {
@@ -1037,41 +1181,48 @@ impl Sampler {
                 observed_range.clear();
             }
 
-            let focus_pos = *self.focus.lock().unwrap();
+            let focus_pos = *self.focus.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((fr, fc)) = focus_pos.filter(|_| pace == Pace::Live) {
-                let mut moving = false;
-                let mut last_mm = None;
-                for _ in 0..FOCUS_BURST {
+                let mut burst = [0.0_f32; FOCUS_BURST];
+                let mut burst_len = 0usize;
+                for slot in &mut burst {
                     if self.stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Ok(mm) = kb.read_trip_mm(fr as u8, fc as u8) else {
-                        break;
-                    };
-                    last_mm = Some(mm);
-                    let mut tr = self.focus_trace.lock().unwrap();
-                    tr.push(mm);
-                    if tr.len() > FOCUS_TRACE_LEN {
-                        let excess = tr.len() - FOCUS_TRACE_LEN;
-                        tr.drain(0..excess);
-                    }
-                    drop(tr);
-                    self.drain_jobs(kb);
+                    let mm = kb.read_trip_mm(fr as u8, fc as u8)?;
+                    *slot = mm;
+                    burst_len += 1;
+                    self.drain_jobs(rx, kb);
                 }
-                if let Some(mm) = last_mm {
-                    let trace = self.focus_trace.lock().unwrap().clone();
+                if burst_len > 0 {
+                    let last_mm = burst[burst_len - 1];
+                    let trace: Vec<f32> = {
+                        let mut tr = self.focus_trace.lock().unwrap_or_else(|e| e.into_inner());
+                        for &mm in &burst[..burst_len] {
+                            if tr.len() >= FOCUS_TRACE_LEN {
+                                tr.pop_front();
+                            }
+                            tr.push_back(mm);
+                        }
+                        tr.iter().copied().collect()
+                    };
                     // Redraw while the reading visibly moves or the trace is still
                     // scrolling; resting-key noise is not movement.
-                    let now = shown_travel(mm);
-                    moving |= now != last_focus_shown
+                    let now = shown_travel(last_mm);
+                    let moving = now != last_focus_shown
                         || trace.iter().any(|&v| shown_travel(v) != now);
                     last_focus_shown = now;
-                    self.snapshot.lock().unwrap().focus = Some(FocusSample {
-                        row: fr,
-                        col: fc,
-                        mm,
-                        trace,
-                    });
+                    {
+                        let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut next = (**guard).clone();
+                        next.focus = Some(FocusSample {
+                            row: fr,
+                            col: fc,
+                            mm: last_mm,
+                            trace,
+                        });
+                        *guard = Arc::new(next);
+                    }
                     if moving {
                         self.notify_ui();
                     }
@@ -1114,7 +1265,10 @@ impl Sampler {
                     i,
                     row,
                     col,
-                    name: names.get(i).cloned().unwrap_or_else(|| "?".into()),
+                    name: names
+                        .get(i)
+                        .map(Arc::clone)
+                        .unwrap_or_else(|| Arc::clone(&fallback_name)),
                     adc: adc[i],
                     rest: baseline[i],
                     delta,
@@ -1138,8 +1292,17 @@ impl Sampler {
                 profiles = available_profiles(&self.profile_dir);
             }
 
-            let cur_focus = self.snapshot.lock().unwrap().focus.clone();
-            let active_prof = self.active_profile.lock().unwrap().clone();
+            let cur_focus = self
+                .snapshot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .focus
+                .clone();
+            let active_prof = self
+                .active_profile
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             let calibrated = calibration.iter().filter(|&&v| v != 0).count();
 
             let travel_now: Vec<u16> = keys.iter().map(|k| shown_travel(k.mm)).collect();
@@ -1149,8 +1312,8 @@ impl Sampler {
             shown_meta = meta_now;
 
             {
-                let mut snap = self.snapshot.lock().unwrap();
-                *snap = Snapshot {
+                let mut snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                *snap = Arc::new(Snapshot {
                     keys,
                     calibrated,
                     total,
@@ -1162,18 +1325,20 @@ impl Sampler {
                     sweep_ms,
                     connected: true,
                     focus: cur_focus,
-                };
+                });
             }
             if changed {
                 self.notify_ui();
             }
 
             let wait = match pace {
-                Pace::Live if self.focus.lock().unwrap().is_some() => Duration::from_millis(5),
+                Pace::Live if self.focus.lock().unwrap_or_else(|e| e.into_inner()).is_some() => {
+                    Duration::from_millis(5)
+                }
                 Pace::Live => self.interval,
                 _ => BACKGROUND_INTERVAL.max(self.interval),
             };
-            self.wait_for_job(kb, wait);
+            self.wait_for_job(rx, kb, wait);
         }
         Ok(())
     }

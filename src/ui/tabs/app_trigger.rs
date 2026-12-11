@@ -1,4 +1,4 @@
-use egui::{Color32, CornerRadius, RichText, Stroke};
+use egui::{CornerRadius, RichText, Stroke};
 
 use crate::profile::TriggerRule;
 use crate::ui::state::{AppTriggerDraft, SharedViewRefs};
@@ -21,7 +21,7 @@ pub fn draw(
 
     panel_frame().show(ui, |ui| {
         ui.set_max_width(840.0);
-        ui.label(RichText::new("APP TRIGGER").size(11.0).strong().color(INK_3));
+        crate::ui::theme::overline(ui, "APP TRIGGER");
         ui.add_space(4.0);
         ui.label(
             RichText::new(format!(
@@ -33,18 +33,18 @@ pub fn draw(
 
         ui.add_space(14.0);
         let def_bg = if is_default {
-            Color32::from_rgba_unmultiplied(255, 204, 0, 22)
+            crate::ui::theme::ACCENT_DIM
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 9)
+            crate::ui::theme::NESTED_BG
         };
         let def_brd = if is_default {
-            Color32::from_rgba_unmultiplied(255, 204, 0, 140)
+            crate::ui::theme::ACCENT
         } else {
             BORDER
         };
         egui::Frame::new()
             .fill(def_bg)
-            .stroke(Stroke::new(1.0, def_brd))
+            .stroke(Stroke::new(1.0_f32, def_brd))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(egui::Margin::symmetric(14, 12))
             .show(ui, |ui| {

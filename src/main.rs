@@ -65,6 +65,9 @@ enum Commands {
         file: PathBuf,
         #[arg(long)]
         apply: bool,
+        /// Allow restore even when the device or backup has no USB serial number
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -88,7 +91,7 @@ fn run_backup_cli() -> i32 {
     }
 }
 
-fn run_restore_cli(file: PathBuf, apply: bool) -> i32 {
+fn run_restore_cli(file: PathBuf, apply: bool, force: bool) -> i32 {
     devices::load_unlocked(&unlocked_boards_path());
     let raw = match std::fs::read_to_string(&file) {
         Ok(r) => r,
@@ -114,14 +117,19 @@ fn run_restore_cli(file: PathBuf, apply: bool) -> i32 {
             return 1;
         }
     };
-    let serial = kb.info.serial_number.as_deref();
+    let serial = kb.info.serial_number.as_deref().filter(|s| !s.is_empty());
     let bk_serial = json
         .get("device")
         .and_then(|d| d.get("serial"))
-        .and_then(|s| s.as_str());
-    if serial != bk_serial {
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty());
+    let serial_ok = match (serial, bk_serial) {
+        (Some(a), Some(b)) => a == b,
+        _ => force,
+    };
+    if !serial_ok {
         eprintln!(
-            "Refusing restore: connected serial {:?} != backup serial {:?}",
+            "Refusing restore: connected serial {:?} vs backup serial {:?} (pass --force if serial is absent)",
             serial, bk_serial
         );
         return 2;
@@ -164,7 +172,7 @@ fn main() -> eframe::Result<()> {
         }
         let code = match cmd {
             Commands::Backup => run_backup_cli(),
-            Commands::Restore { file, apply } => run_restore_cli(file, apply),
+            Commands::Restore { file, apply, force } => run_restore_cli(file, apply, force),
         };
         std::process::exit(code);
     }
@@ -187,21 +195,28 @@ fn main() -> eframe::Result<()> {
     let sampler = Arc::new(Sampler::new(pdir.clone(), cli.interval));
     sampler.start();
 
-    let switcher = Arc::new(Switcher::new(pdir, cfg_path, log_path, cli.dry_run));
-    {
+    let switcher = Arc::new(
+        Switcher::new(pdir, cfg_path, log_path, cli.dry_run).with_sampler(Arc::clone(&sampler)),
+    );
+    let switcher_thread = {
         let sw = Arc::clone(&switcher);
         std::thread::Builder::new()
             .name("mad68-switcher".into())
             .spawn(move || {
                 sw.startup_apply();
-                loop {
+                while !sw.is_stopped() {
                     sw.poll_once();
                     let ms = sw.poll_interval_ms();
-                    std::thread::sleep(Duration::from_millis(ms));
+                    let mut slept = 0u64;
+                    while slept < ms && !sw.is_stopped() {
+                        let step = (ms - slept).min(100);
+                        std::thread::sleep(Duration::from_millis(step));
+                        slept += step;
+                    }
                 }
             })
-            .expect("spawn switcher thread");
-    }
+            .expect("spawn switcher thread")
+    };
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1320.0, 840.0])
@@ -221,8 +236,10 @@ fn main() -> eframe::Result<()> {
 
     let no_tray = cli.no_tray;
     let start_minimized = cli.minimized;
+    let sampler_end = Arc::clone(&sampler);
+    let switcher_end = Arc::clone(&switcher);
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "openmad-rs",
         native_options,
         Box::new(move |cc| {
@@ -245,6 +262,12 @@ fn main() -> eframe::Result<()> {
                 let wake = Arc::new(move || ctx_wake.request_repaint());
                 TrayController::new(tray_tx, wake).ok()
             };
+            // Never leave the app as an invisible zombie if --minimized was requested
+            // but the tray icon failed to initialize.
+            if start_minimized && tray.is_none() {
+                tray::show_window(hwnd);
+                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            }
             Ok(Box::new(OpenMadApp::new(
                 cc,
                 sampler,
@@ -255,5 +278,10 @@ fn main() -> eframe::Result<()> {
                 start_minimized,
             )))
         }),
-    )
+    );
+
+    switcher_end.stop();
+    sampler_end.stop_and_join();
+    let _ = switcher_thread.join();
+    result
 }

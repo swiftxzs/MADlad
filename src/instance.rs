@@ -6,10 +6,9 @@
 
 #[cfg(windows)]
 mod imp {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
+    use sha2::{Digest, Sha256};
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
     use windows_sys::Win32::System::Threading::{
         CreateEventW, SetEvent, WaitForSingleObject, INFINITE,
     };
@@ -22,9 +21,15 @@ mod imp {
 
     /// `None` if a copy is already running; with `show`, it is asked to appear.
     pub fn claim(data_dir: &Path, show: bool) -> Option<Instance> {
-        let mut hasher = DefaultHasher::new();
-        data_dir.to_string_lossy().to_lowercase().hash(&mut hasher);
-        let name: Vec<u16> = format!("Local\\openmad-rs-{:016x}\0", hasher.finish())
+        let canonical = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        let normalized = canonical
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase();
+        let digest = Sha256::digest(normalized.as_bytes());
+        let hash_hex = hex::encode(&digest[..8]);
+        let name: Vec<u16> = format!("Local\\openmad-rs-{hash_hex}\0")
             .encode_utf16()
             .collect();
 
@@ -32,12 +37,17 @@ mod imp {
         unsafe {
             // Auto-reset, initially unset.
             let event = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
-            if !event.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+            if event.is_null() {
+                // Could not create/open the event (e.g., access denied); don't claim ownership.
+                return None;
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
                 if show {
                     // Only the process the user just started may hand over focus.
                     AllowSetForegroundWindow(ASFW_ANY);
                     SetEvent(event);
                 }
+                CloseHandle(event);
                 return None;
             }
             // The handle stays open for the life of the process.

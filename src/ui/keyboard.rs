@@ -296,10 +296,10 @@ fn static_alpha(r: usize, c: usize) -> &'static str {
     const R2: &[&str] = &["A","S","D","F","G","H","J","K","L",";","'"];
     const R3: &[&str] = &["Z","X","C","V","B","N","M",",",".","/"];
     match r {
-        0 if c >= 1 && c <= 12 => R0[c - 1],
-        1 if c >= 1 && c <= 12 => R1[c - 1],
-        2 if c >= 1 && c <= 11 => R2[c - 1],
-        3 if c >= 2 && c <= 11 => R3[c - 2],
+        0 if (1..=12).contains(&c) => R0[c - 1],
+        1 if (1..=12).contains(&c) => R1[c - 1],
+        2 if (1..=11).contains(&c) => R2[c - 1],
+        3 if (2..=11).contains(&c) => R3[c - 2],
         _ => "",
     }
 }
@@ -330,6 +330,7 @@ pub struct BoardDrawResult {
     pub clicked_key: Option<usize>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_board(
     ui: &mut egui::Ui,
     mode: BoardMode,
@@ -345,7 +346,25 @@ pub fn draw_board(
     let rows_cnt = config.map(|c| c.rows).unwrap_or(5);
     let pop = config.map(|c| c.populated.as_slice()).unwrap_or(&[]);
     let (layout, _) = build_layout(rows_cnt, cols, pop);
+    draw_board_with_layout(
+        ui, mode, &layout, cols, config, profile, snapshot, sel, layer, dimmed, unit_px,
+    )
+}
 
+#[allow(clippy::too_many_arguments)]
+fn draw_board_with_layout(
+    ui: &mut egui::Ui,
+    mode: BoardMode,
+    layout: &[Vec<KeyPos>],
+    cols: usize,
+    config: Option<&FullConfig>,
+    profile: Option<&Profile>,
+    snapshot: Option<&Snapshot>,
+    sel: &BTreeSet<usize>,
+    layer: usize,
+    dimmed: bool,
+    unit_px: f32,
+) -> BoardDrawResult {
     let max_u: f32 = layout
         .iter()
         .map(|row| row.iter().map(|k| k.width_u).sum::<f32>())
@@ -366,7 +385,7 @@ pub fn draw_board(
     painter.rect_stroke(
         board_rect,
         CornerRadius::same(RADIUS_PANEL),
-        Stroke::new(1.0, BORDER),
+        Stroke::new(1.0_f32, BORDER),
         egui::StrokeKind::Inside,
     );
 
@@ -433,7 +452,7 @@ pub fn draw_board(
                     let ay = face.top() + (a / FULL_TRAVEL_MM).clamp(0.0, 1.0) * face.height();
                     painter.line_segment(
                         [Pos2::new(face.right() - 8.0, ay), Pos2::new(face.right(), ay)],
-                        Stroke::new(1.5, ACCENT),
+                        Stroke::new(1.5_f32, ACCENT),
                     );
                 }
             }
@@ -442,7 +461,7 @@ pub fn draw_board(
                 painter.rect_stroke(
                     cap_rect,
                     cap_round,
-                    Stroke::new(2.0, ACCENT),
+                    Stroke::new(2.0_f32, ACCENT),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -560,7 +579,7 @@ pub fn draw_board(
                     painter.rect_stroke(
                         cap_rect,
                         cap_round,
-                        Stroke::new(1.0, DANGER),
+                        Stroke::new(1.0_f32, DANGER),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -608,6 +627,7 @@ pub fn draw_sel_bar(ui: &mut egui::Ui) -> SelAction {
     act
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_board_with_selbar(
     ui: &mut egui::Ui,
     mode: BoardMode,
@@ -625,10 +645,12 @@ pub fn draw_board_with_selbar(
     let pop = config.map(|c| c.populated.as_slice()).unwrap_or(&[]);
     let (layout, _) = build_layout(rows, cols, pop);
     let avail = ui.available_width();
-    let unit_px = ((avail - 165.0) / 16.8).clamp(32.0, 54.0);
+    let unit_px = ((avail - 165.0) / 16.8).clamp(24.0, 54.0);
 
     ui.horizontal_top(|ui| {
-        let res = draw_board(ui, mode, config, profile, snapshot, sel, layer, dimmed, unit_px);
+        let res = draw_board_with_layout(
+            ui, mode, &layout, cols, config, profile, snapshot, sel, layer, dimmed, unit_px,
+        );
         if let Some(k) = res.clicked_key {
             let mods = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl);
             if mods || multi_select {

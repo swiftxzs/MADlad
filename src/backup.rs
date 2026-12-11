@@ -78,6 +78,13 @@ pub fn capture_backup(kb: &Mad68) -> Result<serde_json::Value, String> {
         let rt_raw = kb.vendor_get(Vendor::OneRt, &[row as u8, col as u8])?;
         let ap = act_raw.payload();
         let rp = rt_raw.payload();
+        if ap.len() < 6 || rp.len() < 9 {
+            return Err(format!(
+                "short actuation/RT reply for key ({row},{col}): act={} rt={}",
+                ap.len(),
+                rp.len()
+            ));
+        }
         let act_mm = ((u16::from_be_bytes([ap[4], ap[5]]) as f32 * 0.01) * 100.0).round() / 100.0;
         let rel_mm = ((u16::from_be_bytes([rp[5], rp[6]]) as f32 * 0.01) * 100.0).round() / 100.0;
         let prs_mm = ((u16::from_be_bytes([rp[7], rp[8]]) as f32 * 0.01) * 100.0).round() / 100.0;
@@ -266,31 +273,65 @@ pub fn capture_backup(kb: &Mad68) -> Result<serde_json::Value, String> {
 
 pub fn save_backup_to_dir(kb: &Mad68, backups_dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(backups_dir).map_err(|e| e.to_string())?;
-    let stamp = Utc::now().format("%Y%m%dT%H%M%SZ");
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
     let dest = backups_dir.join(format!("mad68-backup-{stamp}.json"));
     let data = capture_backup(kb)?;
     let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    std::fs::write(&dest, text).map_err(|e| e.to_string())?;
+    crate::paths::atomic_write(&dest, text.as_bytes())?;
     Ok(dest)
 }
 
 pub fn emergency_backup(kb: &Mad68, backups_dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(backups_dir).map_err(|e| e.to_string())?;
-    let stamp = Utc::now().format("%Y%m%dT%H%M%SZ");
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
     let dest = backups_dir.join(format!("pre-factory-reset-{stamp}.json"));
+    let keymap = kb.read_keymap()?;
+    let macros = kb.read_macros()?;
+    let act_bulk = kb.read_actuation_bulk(0, None)?;
+    let actuation: Vec<serde_json::Value> = act_bulk
+        .iter()
+        .enumerate()
+        .map(|(i, &mm)| {
+            let (row, col) = kb.key_rowcol(i);
+            serde_json::json!({ "row": row, "col": col, "mm": mm })
+        })
+        .collect();
+    let rapid_trigger = kb.read_rapid_trigger_bulk(0, None)?;
+    let advanced_keys: Vec<AdvancedKey> = (0..ADVANCED_KEY_SLOTS)
+        .filter_map(|i| kb.read_advanced_key(i as u8).ok())
+        .collect();
+    let key_colors = kb.read_all_key_colors()?;
+    let light_info = kb.read_light_info()?;
     let data = serde_json::json!({
+        "backup_version": BACKUP_VERSION,
         "captured_utc": Utc::now().to_rfc3339(),
         "note": "taken automatically immediately before a factory reset",
-        "keymap_hex": hex::encode(kb.read_keymap()?),
-        "macros_hex": hex::encode(kb.read_macros()?),
-        "actuation": kb.read_actuation_bulk(0, None)?,
-        "rapid_trigger": kb.read_rapid_trigger_bulk(0, None)?,
-        "advanced_keys": (0..ADVANCED_KEY_SLOTS).filter_map(|i| kb.read_advanced_key(i as u8).ok()).collect::<Vec<_>>(),
-        "key_colors": kb.read_all_key_colors()?,
-        "light": kb.read_light_info()?,
+        "device": {
+            "name": kb.spec.name,
+            "vendor_id": kb.info.vendor_id,
+            "product_id": kb.info.product_id,
+            "serial": kb.info.serial_number,
+        },
+        "keymap": {
+            "size": keymap.len(),
+            "sha256": sha256_hex(&keymap),
+            "hex": hex::encode(&keymap),
+        },
+        "macros": {
+            "size": macros.len(),
+            "sha256": sha256_hex(&macros),
+            "hex": hex::encode(&macros),
+        },
+        "actuation": actuation,
+        "rapid_trigger": rapid_trigger,
+        "advanced_keys": advanced_keys,
+        "features": {
+            "light_info": light_info,
+            "key_colors": key_colors,
+        },
     });
     let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    std::fs::write(&dest, text).map_err(|e| e.to_string())?;
+    crate::paths::atomic_write(&dest, text.as_bytes())?;
     Ok(dest)
 }
 
@@ -334,12 +375,29 @@ impl RestoreChanges {
 pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreChanges, String> {
     let mut changes = RestoreChanges::default();
 
+    if let Some(ver) = backup.get("backup_version").and_then(|v| v.as_u64()) {
+        if ver != 1 && ver != BACKUP_VERSION as u64 {
+            return Err(format!(
+                "unsupported backup_version {ver}, expected 1 or {BACKUP_VERSION}"
+            ));
+        }
+    }
+
     let km_hex = backup
         .get("keymap")
         .and_then(|k| k.get("hex"))
         .and_then(|v| v.as_str())
         .ok_or("backup missing keymap.hex")?;
     let want_keymap = hex::decode(km_hex).map_err(|e| format!("bad keymap hex: {e}"))?;
+    if let Some(want_sha) = backup
+        .get("keymap")
+        .and_then(|k| k.get("sha256"))
+        .and_then(|v| v.as_str())
+    {
+        if sha256_hex(&want_keymap) != want_sha {
+            return Err("backup keymap sha256 mismatch (file may be corrupted)".to_string());
+        }
+    }
     if want_keymap.len() != kb.keymap_size() {
         return Err(format!(
             "backup keymap is {} bytes, but the {} expects {}; this backup is from a different board",
@@ -358,6 +416,15 @@ pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreCha
         .and_then(|v| v.as_str())
         .ok_or("backup missing macros.hex")?;
     let want_macros = hex::decode(mac_hex).map_err(|e| format!("bad macros hex: {e}"))?;
+    if let Some(want_sha) = backup
+        .get("macros")
+        .and_then(|m| m.get("sha256"))
+        .and_then(|v| v.as_str())
+    {
+        if sha256_hex(&want_macros) != want_sha {
+            return Err("backup macros sha256 mismatch (file may be corrupted)".to_string());
+        }
+    }
     let have_macros = kb.read_macros()?;
     if want_macros.len() != have_macros.len() {
         return Err(format!(
@@ -371,31 +438,89 @@ pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreCha
     }
 
     if let Some(arr) = backup.get("actuation").and_then(|v| v.as_array()) {
+        let have_act = kb.read_actuation_bulk(0, None)?;
         for entry in arr {
-            let row = entry.get("row").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
-            let col = entry.get("col").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
-            let mm = entry.get("mm").and_then(|v| v.as_f64()).unwrap_or(1.5) as f32;
-            if (kb.read_actuation_mm(row, col)? - mm).abs() > 1e-4 {
-                changes.actuation.push((row, col, mm));
+            let row = entry
+                .get("row")
+                .and_then(|v| v.as_u64())
+                .ok_or("actuation entry missing row")?;
+            let col = entry
+                .get("col")
+                .and_then(|v| v.as_u64())
+                .ok_or("actuation entry missing col")?;
+            if row as usize >= kb.spec.rows || col as usize >= kb.spec.cols {
+                return Err(format!(
+                    "actuation entry ({row},{col}) out of bounds for {} ({}x{})",
+                    kb.spec.name, kb.spec.rows, kb.spec.cols
+                ));
+            }
+            let mm = entry
+                .get("mm")
+                .and_then(|v| v.as_f64())
+                .ok_or("actuation entry missing mm")? as f32;
+            if !mm.is_finite() || !(0.0..=5.0).contains(&mm) {
+                return Err(format!("invalid actuation travel {mm} mm at ({row},{col})"));
+            }
+            let idx = (row as usize) * kb.spec.cols + (col as usize);
+            let cur = have_act.get(idx).copied().unwrap_or(1.5);
+            if (cur - mm).abs() > 1e-4 {
+                changes.actuation.push((row as u8, col as u8, mm));
             }
         }
     }
 
     if let Some(arr) = backup.get("rapid_trigger").and_then(|v| v.as_array()) {
+        let have_rt = kb.read_rapid_trigger_bulk(0, None)?;
         for entry in arr {
-            let row = entry.get("row").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
-            let col = entry.get("col").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
-            let enabled = entry.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
-            let release_mm = entry.get("release_mm").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
-            let press_mm = entry.get("press_mm").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
+            let row = entry
+                .get("row")
+                .and_then(|v| v.as_u64())
+                .ok_or("rapid_trigger entry missing row")?;
+            let col = entry
+                .get("col")
+                .and_then(|v| v.as_u64())
+                .ok_or("rapid_trigger entry missing col")?;
+            if row as usize >= kb.spec.rows || col as usize >= kb.spec.cols {
+                return Err(format!(
+                    "rapid_trigger entry ({row},{col}) out of bounds for {} ({}x{})",
+                    kb.spec.name, kb.spec.rows, kb.spec.cols
+                ));
+            }
+            let enabled = entry
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let release_mm = entry
+                .get("release_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.5) as f32;
+            let press_mm = entry
+                .get("press_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.5) as f32;
+            if !release_mm.is_finite()
+                || !press_mm.is_finite()
+                || !(0.0..=5.0).contains(&release_mm)
+                || !(0.0..=5.0).contains(&press_mm)
+            {
+                return Err(format!(
+                    "invalid rapid_trigger values at ({row},{col}): press={press_mm} release={release_mm}"
+                ));
+            }
             let want = RapidTrigger {
-                row,
-                col,
+                row: row as u8,
+                col: col as u8,
                 enabled,
                 release_mm,
                 press_mm,
             };
-            if kb.read_rapid_trigger(row, col)? != want {
+            let idx = (row as usize) * kb.spec.cols + (col as usize);
+            let differs = have_rt.get(idx).is_none_or(|cur| {
+                cur.enabled != want.enabled
+                    || (cur.release_mm - want.release_mm).abs() > 1e-4
+                    || (cur.press_mm - want.press_mm).abs() > 1e-4
+            });
+            if differs {
                 changes.rapid_trigger.push(want);
             }
         }
@@ -466,6 +591,13 @@ pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreCha
                 continue;
             }
             if let Ok(want) = serde_json::from_value::<AdvancedKey>(entry.clone()) {
+                if (want.index as usize) >= ADVANCED_KEY_SLOTS {
+                    return Err(format!(
+                        "advanced_key index {} out of range 0..{}",
+                        want.index,
+                        ADVANCED_KEY_SLOTS - 1
+                    ));
+                }
                 if kb.read_advanced_key(want.index).ok().as_ref() != Some(&want) {
                     changes.advanced_keys.push(want);
                 }
@@ -479,6 +611,13 @@ pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreCha
                 continue;
             }
             if let Ok(raw_dks) = serde_json::from_value::<Dks>(entry.clone()) {
+                if (raw_dks.index as usize) >= DKS_SLOTS {
+                    return Err(format!(
+                        "dks index {} out of range 0..{}",
+                        raw_dks.index,
+                        DKS_SLOTS - 1
+                    ));
+                }
                 let want = Dks {
                     index: raw_dks.index,
                     actions: raw_dks

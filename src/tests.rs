@@ -133,3 +133,74 @@ fn closing_the_window_quits_unless_the_tray_is_chosen() {
     let on: AppSettings = serde_json::from_str(r#"{"close_to_tray":true}"#).unwrap();
     assert!(on.close_to_tray);
 }
+
+#[test]
+fn profile_names_reject_windows_reserved_device_names() {
+    for bad in ["CON", "con", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9"] {
+        assert!(safe_profile_name(bad).is_err(), "{bad:?} should be rejected");
+    }
+}
+
+#[test]
+fn macro_delay_clamp_never_emits_nul_terminator() {
+    let steps = vec![MacroStep::delay(u32::MAX), MacroStep::delay(65025), MacroStep::delay(65024)];
+    let bytes = encode_macro(&steps).unwrap();
+    assert!(!bytes.contains(&0x00), "encoded delay must never contain 0x00");
+    let back = decode_macro(&bytes);
+    assert_eq!(back.len(), 3);
+    assert_eq!(back[0].delay_ms, 65024);
+    assert_eq!(back[1].delay_ms, 65024);
+    assert_eq!(back[2].delay_ms, 65024);
+}
+
+#[test]
+fn macro_encoder_rejects_nul_keycodes_and_decoder_stops_on_truncated_escape() {
+    assert!(encode_macro(&[MacroStep::key("tap", 0x0000)]).is_err());
+    assert!(encode_macro(&[MacroStep::key("tap", 0x5200)]).is_err());
+    assert!(encode_macro(&[MacroStep::key("down", 0x7800)]).is_err());
+
+    // Truncated extended tap [0x01, 0x05, 0x04] must not turn 0x04 into text.
+    let decoded = decode_macro(&[0x01, 0x05, 0x04]);
+    assert!(decoded.is_empty());
+}
+
+#[test]
+fn check_packet_policy_enforces_write_and_verification_gates() {
+    use crate::device::Mad68;
+    use crate::protocol::{Cmd, Vendor, CUSTOM_CHANNEL, REPORT_SIZE};
+
+    // Unhandled (0xFF) is refused.
+    let mut pkt = [0u8; REPORT_SIZE];
+    pkt[0] = Cmd::Unhandled as u8;
+    assert!(Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err());
+
+    // Unknown vendor sub-command on CUSTOM_CHANNEL is refused.
+    let mut pkt = [0u8; REPORT_SIZE];
+    pkt[0] = Cmd::GetKeyboardValue as u8;
+    pkt[1] = CUSTOM_CHANNEL;
+    pkt[2] = 0xFE;
+    assert!(Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err());
+
+    // VialPrefix + TapDanceSet must obey the unverified board/firmware lock.
+    let mut pkt = [0u8; REPORT_SIZE];
+    pkt[0] = Cmd::VialPrefix as u8;
+    pkt[1] = Vendor::ENTRY_OP;
+    pkt[2] = Vendor::TapDanceSet as u8;
+    assert!(Mad68::check_packet_policy(&pkt, true, false, false, true, false, Some(12), "test").is_err());
+    assert!(Mad68::check_packet_policy(&pkt, true, false, false, false, true, Some(99), "test").is_err());
+    assert!(Mad68::check_packet_policy(&pkt, true, false, false, true, true, Some(12), "test").is_ok());
+    assert!(Mad68::check_packet_policy(&pkt, false, false, true, true, true, Some(12), "test").is_err());
+
+    // Unknown VialPrefix sub-command is refused.
+    let mut pkt = [0u8; REPORT_SIZE];
+    pkt[0] = Cmd::VialPrefix as u8;
+    pkt[1] = 0x99;
+    assert!(Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err());
+}
+
+#[test]
+fn parse_key_handles_literal_space_and_colour_effects_includes_customization() {
+    assert_eq!(crate::keycodes::parse_key(" "), Some(0x2C));
+    assert_eq!(crate::keycodes::parse_key("space"), Some(0x2C));
+    assert!(crate::protocol::COLOUR_EFFECTS.contains(&1));
+}

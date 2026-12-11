@@ -21,6 +21,35 @@ pub fn key_str(row: usize, col: usize) -> String {
     format!("{row},{col}")
 }
 
+fn is_windows_reserved_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 pub fn safe_profile_name(name: &str) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.len() > 40 {
@@ -34,12 +63,15 @@ pub fn safe_profile_name(name: &str) -> Result<String, String> {
     if !chars.all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '_' || c == '-') {
         return Err("profile name must be 1-40 chars of letters, digits, space, - or _".into());
     }
+    if is_windows_reserved_name(trimmed) {
+        return Err(format!("profile name '{trimmed}' is a reserved Windows device name"));
+    }
     Ok(trimmed.to_string())
 }
 
 pub fn fit_key_colors(colors: &[[u8; 3]], rows: usize, cols: usize) -> Vec<[u8; 3]> {
     let total = rows * cols;
-    let src_cols = if rows > 0 && colors.len() % rows == 0 && !colors.is_empty() {
+    let src_cols = if rows > 0 && colors.len().is_multiple_of(rows) && !colors.is_empty() {
         colors.len() / rows
     } else {
         cols
@@ -182,6 +214,9 @@ pub struct KeymapStatus {
 
 impl Profile {
     pub fn actuation_for(&self, row: usize, col: usize) -> f32 {
+        if self.actuation.overrides_mm.is_empty() {
+            return self.actuation.default_mm;
+        }
         self.actuation
             .overrides_mm
             .get(&key_str(row, col))
@@ -190,6 +225,9 @@ impl Profile {
     }
 
     pub fn rapid_trigger_for(&self, row: usize, col: usize) -> RapidTriggerSpec {
+        if self.rapid_trigger.overrides.is_empty() {
+            return self.rapid_trigger.default.clone();
+        }
         self.rapid_trigger
             .overrides
             .get(&key_str(row, col))
@@ -237,6 +275,10 @@ impl Profile {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
+        let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        if meta.len() > 16 * 1024 * 1024 {
+            return Err("profile file exceeds 16 MiB limit".to_string());
+        }
         let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let stripped = raw.trim_start_matches('\u{feff}');
         let prof: Self = serde_json::from_str(stripped).map_err(|e| e.to_string())?;
@@ -250,9 +292,6 @@ impl Profile {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
         let mut copy = self.clone();
         copy.profile_version = PROFILE_VERSION;
         let triggers = copy.trigger_list();
@@ -270,7 +309,7 @@ impl Profile {
             copy.triggers = Some(triggers);
         }
         let text = serde_json::to_string_pretty(&copy).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| e.to_string())
+        crate::paths::atomic_write(path, text.as_bytes())
     }
 
     pub fn from_device(
@@ -464,7 +503,7 @@ impl Profile {
             };
         }
         let differ = have
-            .chunks_exact(KEYCODE_SIZE)
+            .as_chunks::<KEYCODE_SIZE>().0.iter()
             .zip(want.chunks_exact(KEYCODE_SIZE))
             .filter(|(a, b)| a != b)
             .count();
@@ -567,6 +606,10 @@ impl Profile {
                 Ok(have_li) => {
                     (have_li.effect, have_li.speed, have_li.brightness)
                         != (want_li.effect, want_li.speed, want_li.brightness)
+                        || (COLOUR_EFFECTS.contains(&want_li.effect)
+                            && ((have_li.r as i32 - want_li.r as i32).abs() > COLOR_TOLERANCE
+                                || (have_li.g as i32 - want_li.g as i32).abs() > COLOR_TOLERANCE
+                                || (have_li.b as i32 - want_li.b as i32).abs() > COLOR_TOLERANCE))
                 }
                 Err(_) => true,
             };
@@ -581,18 +624,28 @@ impl Profile {
                 kb.read_feature(),
                 kb.read_bottom_optimize(),
                 kb.read_game_mode(),
+                kb.read_dead_band(),
             ) {
-                (Ok(feat), Ok(bot), Ok(gm)) => [
-                    (perf.wasd_switch, feat.wasd_switch),
-                    (perf.mac_switch, feat.mac_switch),
-                    (perf.win_lock, feat.win_lock),
-                    (perf.nkro_switch, feat.nkro_switch),
-                    (perf.rgb_area, feat.rgb_area),
-                    (perf.bottom_optimize, bot),
-                    (perf.game_mode, gm),
-                ]
-                .iter()
-                .any(|&(want, have)| want.is_some_and(|w| w != have)),
+                (Ok(feat), Ok(bot), Ok(gm), Ok(db)) => {
+                    let scalar_diff = [
+                        (perf.wasd_switch, feat.wasd_switch),
+                        (perf.mac_switch, feat.mac_switch),
+                        (perf.win_lock, feat.win_lock),
+                        (perf.nkro_switch, feat.nkro_switch),
+                        (perf.rgb_area, feat.rgb_area),
+                        (perf.bottom_optimize, bot),
+                        (perf.game_mode, gm),
+                    ]
+                    .iter()
+                    .any(|&(want, have)| want.is_some_and(|w| w != have));
+                    let db_diff = perf
+                        .dead_band_top
+                        .is_some_and(|w| (w - db.top_mm).abs() > 1e-4)
+                        || perf
+                            .dead_band_bottom
+                            .is_some_and(|w| (w - db.bottom_mm).abs() > 1e-4);
+                    scalar_diff || db_diff
+                }
                 _ => true,
             };
             if differs {
@@ -699,6 +752,12 @@ impl ApplyPlan {
 
     pub fn packet_estimate(&self) -> usize {
         let mut n = 0;
+        n += self.advanced_keys.len();
+        n += self.tap_dance.len();
+        n += self.dks.len();
+        if self.performance_patch.is_some() {
+            n += 4;
+        }
         if let Some(ref act) = self.actuation {
             n += act.len().div_ceil(MAX_ACTUATION_WRITE);
         }
@@ -706,7 +765,13 @@ impl ApplyPlan {
             n += rt.len().div_ceil(MAX_RT_WRITE);
         }
         if let Some(ref km) = self.keymap {
-            n += km.len().div_ceil(28);
+            n += km.len().div_ceil(crate::protocol::MAX_BUFFER_CHUNK);
+        }
+        if let Some(ref kc) = self.key_colors {
+            n += kc.len().div_ceil(9);
+        }
+        if self.light.is_some() {
+            n += 1;
         }
         n
     }
@@ -749,9 +814,13 @@ impl ApplyPlan {
                 kb.write_game_mode(v)?;
             }
             if p.dead_band_top.is_some() || p.dead_band_bottom.is_some() {
+                let cur_db = kb.read_dead_band().unwrap_or(DeadBand {
+                    top_mm: 0.0,
+                    bottom_mm: 0.0,
+                });
                 kb.write_dead_band(&DeadBand {
-                    top_mm: p.dead_band_top.unwrap_or(0.0),
-                    bottom_mm: p.dead_band_bottom.unwrap_or(0.0),
+                    top_mm: p.dead_band_top.unwrap_or(cur_db.top_mm),
+                    bottom_mm: p.dead_band_bottom.unwrap_or(cur_db.bottom_mm),
                 })?;
             }
             packets += 4;

@@ -1,13 +1,15 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::device::{Mad68, OpenOptions};
-use crate::profile::{available_profiles, Profile};
+use crate::profile::{available_profiles, safe_profile_name, Profile};
+use crate::sampler::Sampler;
 
 pub const CONFIG_VERSION: u32 = 1;
+const MAX_SWITCHER_LOG_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForegroundApp {
@@ -61,14 +63,21 @@ mod win_fg {
             if handle.is_null() {
                 return String::new();
             }
-            let mut buf = vec![0u16; 4096];
-            let mut size = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size);
+            let mut stack_buf = [0u16; 512];
+            let mut size = stack_buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, stack_buf.as_mut_ptr(), &mut size);
+            if ok != 0 && size > 0 {
+                CloseHandle(handle);
+                return String::from_utf16_lossy(&stack_buf[..size as usize]);
+            }
+            let mut heap_buf = vec![0u16; 4096];
+            let mut heap_size = heap_buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, heap_buf.as_mut_ptr(), &mut heap_size);
             CloseHandle(handle);
-            if ok == 0 || size == 0 {
+            if ok == 0 || heap_size == 0 {
                 return String::new();
             }
-            String::from_utf16_lossy(&buf[..size as usize])
+            String::from_utf16_lossy(&heap_buf[..heap_size as usize])
         }
     }
 
@@ -98,6 +107,11 @@ mod win_fg {
         }
     }
 
+    struct EnumCtx {
+        procs: HashMap<String, RunningProcess>,
+        pid_cache: HashMap<u32, String>,
+    }
+
     unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if IsWindowVisible(hwnd) == 0 {
             return 1;
@@ -111,7 +125,12 @@ mod win_fg {
         if pid == 0 {
             return 1;
         }
-        let path = pid_image_path(pid);
+        let ctx = &mut *(lparam as *mut EnumCtx);
+        let path = ctx
+            .pid_cache
+            .entry(pid)
+            .or_insert_with(|| pid_image_path(pid))
+            .clone();
         if path.is_empty() {
             return 1;
         }
@@ -121,23 +140,23 @@ mod win_fg {
         if exe.is_empty() {
             return 1;
         }
-        let map = &mut *(lparam as *mut HashMap<String, RunningProcess>);
         let exe = exe.to_string();
-        map.entry(exe.to_lowercase()).or_insert_with(|| RunningProcess {
-            exe,
-            path,
-            title,
-        });
+        ctx.procs
+            .entry(exe.to_lowercase())
+            .or_insert_with(|| RunningProcess { exe, path, title });
         1
     }
 
     pub fn list_windowed_processes() -> Vec<RunningProcess> {
-        let mut map: HashMap<String, RunningProcess> = HashMap::new();
+        let mut ctx = EnumCtx {
+            procs: HashMap::new(),
+            pid_cache: HashMap::new(),
+        };
         unsafe {
-            EnumWindows(Some(enum_cb), (&mut map as *mut HashMap<String, RunningProcess>) as LPARAM);
+            EnumWindows(Some(enum_cb), (&mut ctx as *mut EnumCtx) as LPARAM);
         }
-        let mut list: Vec<RunningProcess> = map.into_values().collect();
-        list.sort_by(|a, b| a.exe.to_lowercase().cmp(&b.exe.to_lowercase()));
+        let mut list: Vec<RunningProcess> = ctx.procs.into_values().collect();
+        list.sort_by_cached_key(|a| a.exe.to_lowercase());
         list
     }
 }
@@ -156,23 +175,31 @@ mod win_fg {
 pub use win_fg::{foreground_app, list_windowed_processes};
 
 fn glob_match_ci(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let mut dp = vec![vec![false; t.len() + 1]; p.len() + 1];
-    dp[0][0] = true;
-    for i in 1..=p.len() {
-        if p[i - 1] == '*' {
-            dp[i][0] = dp[i - 1][0];
-        }
-        for j in 1..=t.len() {
-            if p[i - 1] == '*' {
-                dp[i][j] = dp[i - 1][j] || dp[i][j - 1];
-            } else if p[i - 1] == '?' || p[i - 1] == t[j - 1] {
-                dp[i][j] = dp[i - 1][j - 1];
-            }
+    let p: Vec<char> = pattern.chars().flat_map(|c| c.to_lowercase()).collect();
+    let t: Vec<char> = text.chars().flat_map(|c| c.to_lowercase()).collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
         }
     }
-    dp[p.len()][t.len()]
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,29 +294,32 @@ impl SwitcherConfig {
     pub fn load(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let stripped = raw.trim_start_matches('\u{feff}');
-        let cfg: Self = serde_json::from_str(stripped).map_err(|e| e.to_string())?;
+        let mut cfg: Self = serde_json::from_str(stripped).map_err(|e| e.to_string())?;
         if cfg.config_version > CONFIG_VERSION {
             return Err(format!(
                 "unsupported config_version {}, expected {} or older",
                 cfg.config_version, CONFIG_VERSION
             ));
         }
+        // Reject any path-traversal or invalid profile names loaded from disk.
+        if !cfg.default_profile.is_empty() && safe_profile_name(&cfg.default_profile).is_err() {
+            cfg.default_profile.clear();
+        }
+        cfg.rules.retain(|r| safe_profile_name(&r.profile).is_ok());
         Ok(cfg)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
         let mut copy = self.clone();
         copy.config_version = CONFIG_VERSION;
         let text = serde_json::to_string_pretty(&copy).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| e.to_string())
+        crate::paths::atomic_write(path, text.as_bytes())
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct SwitchEvent {
+    pub ok: bool,
     pub app: Option<ForegroundApp>,
     pub profile: String,
     pub writes: usize,
@@ -318,7 +348,7 @@ pub struct SwitcherState {
     pub current_app: Option<ForegroundApp>,
     pub last_note: String,
     pub health: SwitcherHealth,
-    last_switch_at: Instant,
+    last_switch_at: Option<Instant>,
     candidate: Option<String>,
     candidate_since: Instant,
     retry_after: Instant,
@@ -332,6 +362,9 @@ pub struct Switcher {
     config_path: PathBuf,
     log_path: PathBuf,
     dry_run: bool,
+    sampler: Option<Arc<Sampler>>,
+    stop: Arc<AtomicBool>,
+    config_io_lock: Mutex<()>,
     inner: Arc<Mutex<SwitcherState>>,
 }
 
@@ -355,19 +388,21 @@ impl Switcher {
             SwitcherHealth::Paused
         };
         let now = Instant::now();
-        let past = now - Duration::from_secs(60);
         Self {
             profile_dir,
             config_path,
             log_path,
             dry_run,
+            sampler: None,
+            stop: Arc::new(AtomicBool::new(false)),
+            config_io_lock: Mutex::new(()),
             inner: Arc::new(Mutex::new(SwitcherState {
                 config,
                 active_profile: None,
                 current_app: None,
                 last_note: String::new(),
                 health,
-                last_switch_at: past,
+                last_switch_at: None,
                 candidate: None,
                 candidate_since: now,
                 retry_after: now,
@@ -376,8 +411,21 @@ impl Switcher {
         }
     }
 
+    pub fn with_sampler(mut self, sampler: Arc<Sampler>) -> Self {
+        self.sampler = Some(sampler);
+        self
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
     pub fn status(&self) -> SwitcherStatus {
-        let s = self.inner.lock().unwrap();
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         SwitcherStatus {
             enabled: s.config.enabled,
             health: s.health.clone(),
@@ -392,8 +440,9 @@ impl Switcher {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
+        let _io = self.config_io_lock.lock().unwrap_or_else(|e| e.into_inner());
         {
-            let mut s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.config.enabled = enabled;
             s.health = if enabled {
                 SwitcherHealth::Active
@@ -420,15 +469,16 @@ impl Switcher {
         };
         on_disk.enabled = enabled;
         if on_disk.save(&self.config_path).is_ok() {
-            let mut s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.config.rules = on_disk.rules;
             s.config.default_profile = on_disk.default_profile;
         }
     }
 
     pub fn reload_config(&self) {
+        let _io = self.config_io_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(fresh) = SwitcherConfig::load(&self.config_path) {
-            let mut s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let enabled = fresh.enabled;
             s.config = fresh;
             s.health = if enabled {
@@ -441,8 +491,9 @@ impl Switcher {
     }
 
     pub fn reload_rules_preserve_enabled(&self) {
+        let _io = self.config_io_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(fresh) = SwitcherConfig::load(&self.config_path) {
-            let mut s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.config.rules = fresh.rules;
             s.config.default_profile = fresh.default_profile;
             s.config.poll_interval_ms = fresh.poll_interval_ms;
@@ -452,13 +503,19 @@ impl Switcher {
     }
 
     pub fn set_active_profile_hint(&self, name: Option<String>) {
-        let mut s = self.inner.lock().unwrap();
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.active_profile = name;
-        s.last_switch_at = Instant::now();
+        s.last_switch_at = Some(Instant::now());
     }
 
     fn log_event(&self, ev: &SwitchEvent) {
         if ev.writes > 0 || !ev.note.is_empty() {
+            if let Ok(meta) = std::fs::metadata(&self.log_path) {
+                if meta.len() >= MAX_SWITCHER_LOG_BYTES {
+                    let prev = self.log_path.with_extension("log.old");
+                    let _ = std::fs::rename(&self.log_path, &prev);
+                }
+            }
             let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
             let exe = ev
                 .app
@@ -492,7 +549,7 @@ impl Switcher {
 
     fn note_success(s: &mut SwitcherState, now: Instant, name: &str) {
         s.active_profile = Some(name.to_string());
-        s.last_switch_at = now;
+        s.last_switch_at = Some(now);
         s.retry_after = now;
         s.consecutive_failures = 0;
         s.health = if s.config.enabled {
@@ -505,9 +562,10 @@ impl Switcher {
     pub fn apply_profile(&self, name: &str, force: bool) -> SwitchEvent {
         let now = Instant::now();
         let current_app = {
-            let s = self.inner.lock().unwrap();
+            let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !force && s.active_profile.as_deref() == Some(name) {
                 return SwitchEvent {
+                    ok: true,
                     app: s.current_app.clone(),
                     profile: name.to_string(),
                     writes: 0,
@@ -517,19 +575,15 @@ impl Switcher {
             s.current_app.clone()
         };
 
-        let path = self.profile_dir.join(format!("{name}.json"));
-        let prof = match Profile::load(&path) {
-            Ok(p) => p,
+        let safe_name = match safe_profile_name(name) {
+            Ok(n) => n,
             Err(err) => {
-                let mut s = self.inner.lock().unwrap();
+                let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 Self::note_failure(&mut s, now);
-                let note = if !path.exists() {
-                    format!("profile '{name}' not found")
-                } else {
-                    format!("profile '{name}' unreadable: {err}")
-                };
+                let note = format!("invalid profile name '{name}': {err}");
                 s.last_note = note.clone();
                 let ev = SwitchEvent {
+                    ok: false,
                     app: current_app,
                     profile: name.to_string(),
                     writes: 0,
@@ -540,34 +594,67 @@ impl Switcher {
             }
         };
 
-        let opts = OpenOptions {
-            writes: !self.dry_run,
-            ..Default::default()
+        let path = self.profile_dir.join(format!("{safe_name}.json"));
+        let prof = match Profile::load(&path) {
+            Ok(p) => p,
+            Err(err) => {
+                let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                Self::note_failure(&mut s, now);
+                let note = if !path.exists() {
+                    format!("profile '{safe_name}' not found")
+                } else {
+                    format!("profile '{safe_name}' unreadable: {err}")
+                };
+                s.last_note = note.clone();
+                let ev = SwitchEvent {
+                    ok: false,
+                    app: current_app,
+                    profile: safe_name,
+                    writes: 0,
+                    note,
+                };
+                self.log_event(&ev);
+                return ev;
+            }
         };
-        let res = (|| -> Result<(usize, String), String> {
-            let mut kb = Mad68::open(opts)?;
-            let plan = prof.plan(&mut kb, false)?;
+
+        let dry_run = self.dry_run;
+        let run_on_kb = move |kb: &mut Mad68| -> Result<(usize, String), String> {
+            let plan = prof.plan(kb, false)?;
             if plan.is_empty() {
                 return Ok((0, "device already matched".into()));
             }
-            if self.dry_run {
+            if dry_run {
                 return Ok((
                     0,
                     format!("dry run: would send {} packet(s)", plan.packet_estimate()),
                 ));
             }
-            let packets = plan.execute(&kb, false)?;
+            let packets = plan.execute(kb, false)?;
             Ok((packets, String::new()))
-        })();
+        };
 
-        let mut s = self.inner.lock().unwrap();
+        // Route through the single-owner Sampler when attached so we never open
+        // a second concurrent HID handle against the same interface.
+        let res = if let Some(ref sampler) = self.sampler {
+            sampler.submit(run_on_kb)
+        } else {
+            let opts = OpenOptions {
+                writes: !dry_run,
+                ..Default::default()
+            };
+            Mad68::open(opts).and_then(|mut kb| run_on_kb(&mut kb))
+        };
+
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let ev = match res {
             Ok((writes, note)) => {
-                Self::note_success(&mut s, now, name);
+                Self::note_success(&mut s, now, &safe_name);
                 s.last_note = note.clone();
                 SwitchEvent {
+                    ok: true,
                     app: current_app,
-                    profile: name.to_string(),
+                    profile: safe_name,
                     writes,
                     note,
                 }
@@ -577,8 +664,9 @@ impl Switcher {
                 let note = format!("apply failed: {err} (retry in {retry_in}s)");
                 s.last_note = note.clone();
                 SwitchEvent {
+                    ok: false,
                     app: current_app,
-                    profile: name.to_string(),
+                    profile: safe_name,
                     writes: 0,
                     note,
                 }
@@ -592,7 +680,7 @@ impl Switcher {
     pub fn poll_once(&self) -> Option<SwitchEvent> {
         let app = foreground_app();
         let want = {
-            let mut s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.current_app = app.clone();
             if !s.config.enabled {
                 return None;
@@ -618,8 +706,10 @@ impl Switcher {
             if now.duration_since(s.candidate_since).as_millis() < s.config.debounce_ms as u128 {
                 return None;
             }
-            if now.duration_since(s.last_switch_at).as_millis() < s.config.min_dwell_ms as u128 {
-                return None;
+            if let Some(last) = s.last_switch_at {
+                if now.duration_since(last).as_millis() < s.config.min_dwell_ms as u128 {
+                    return None;
+                }
             }
             want
         };
@@ -627,13 +717,18 @@ impl Switcher {
     }
 
     pub fn poll_interval_ms(&self) -> u64 {
-        self.inner.lock().unwrap().config.poll_interval_ms.max(100)
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .poll_interval_ms
+            .max(100)
     }
 
     pub fn startup_apply(&self) {
         let app = foreground_app();
         let want = {
-            let mut s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.current_app = app.clone();
             if !s.config.enabled {
                 None
@@ -680,9 +775,12 @@ pub fn reconcile_rules(profile_dir: &Path, config_path: &Path) -> usize {
     count
 }
 
-pub fn sync_rule_for(profile_dir: &Path, config_path: &Path, name: &str, prof: &Profile) {
+pub fn sync_rule_for(_profile_dir: &Path, config_path: &Path, name: &str, prof: &Profile) {
     let mut cfg = if config_path.exists() {
-        SwitcherConfig::load(config_path).unwrap_or_default()
+        match SwitcherConfig::load(config_path) {
+            Ok(c) => c,
+            Err(_) => return,
+        }
     } else {
         SwitcherConfig::default()
     };
@@ -735,6 +833,3 @@ pub fn switcher_references(config_path: &Path, name: &str) -> Vec<String> {
     }
     hits
 }
-
-#[allow(dead_code)]
-fn _unused_hash_map(_m: HashMap<String, String>) {}

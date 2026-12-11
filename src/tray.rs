@@ -3,12 +3,14 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use crate::profile::{available_profiles, Profile};
+use crate::profile::{available_profiles, safe_profile_name, Profile};
 use crate::sampler::Sampler;
 use crate::switcher::{Switcher, SwitcherHealth, SwitcherStatus};
 use crate::ui::state::AsyncEvent;
@@ -36,42 +38,63 @@ fn load_base_rgba(size: u32) -> RgbaImage {
     img
 }
 
-fn make_tray_icon(health: &SwitcherHealth) -> Icon {
+fn make_tray_icons() -> (Icon, Icon, Icon) {
     let size = 32u32;
     let base = load_base_rgba(size);
-    let mut rgba = image::imageops::resize(&base, size, size, FilterType::Lanczos3);
+    let resized = image::imageops::resize(&base, size, size, FilterType::Lanczos3);
 
-    if *health != SwitcherHealth::Active {
-        let dot_color = match health {
-            SwitcherHealth::Paused => Rgba([245, 152, 32, 255]),
-            SwitcherHealth::Error => Rgba([198, 40, 40, 255]),
-            SwitcherHealth::Active => Rgba([56, 142, 60, 255]),
-        };
-        let cx = (size - 7) as i32;
-        let cy = (size - 7) as i32;
-        let r_outer = 6i32;
-        let r_inner = 4i32;
-        for y in 0..size as i32 {
-            for x in 0..size as i32 {
-                let dx = x - cx;
-                let dy = y - cy;
-                let d2 = dx * dx + dy * dy;
-                if d2 <= r_inner * r_inner {
-                    rgba.put_pixel(x as u32, y as u32, dot_color);
-                } else if d2 <= r_outer * r_outer {
-                    rgba.put_pixel(x as u32, y as u32, Rgba([0, 0, 0, 210]));
+    let with_badge = |base: &RgbaImage, dot_color: Option<Rgba<u8>>| -> Icon {
+        let mut rgba = base.clone();
+        if let Some(dot_color) = dot_color {
+            let cx = (size - 7) as i32;
+            let cy = (size - 7) as i32;
+            let r_outer = 6i32;
+            let r_inner = 4i32;
+            for y in 0..size as i32 {
+                for x in 0..size as i32 {
+                    let dx = x - cx;
+                    let dy = y - cy;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 <= r_inner * r_inner {
+                        rgba.put_pixel(x as u32, y as u32, dot_color);
+                    } else if d2 <= r_outer * r_outer {
+                        rgba.put_pixel(x as u32, y as u32, Rgba([0, 0, 0, 210]));
+                    }
                 }
             }
         }
-    }
+        Icon::from_rgba(rgba.into_raw(), size, size).expect("valid tray icon rgba")
+    };
 
-    Icon::from_rgba(rgba.into_raw(), size, size).expect("valid tray icon rgba")
+    (
+        with_badge(&resized, None),
+        with_badge(&resized, Some(Rgba([245, 152, 32, 255]))),
+        with_badge(&resized, Some(Rgba([198, 40, 40, 255]))),
+    )
+}
+
+fn truncate_utf16(s: &str, max_units: usize) -> String {
+    let mut out = String::new();
+    let mut units = 0usize;
+    for ch in s.chars() {
+        let len = ch.len_utf16();
+        if units + len > max_units {
+            break;
+        }
+        out.push(ch);
+        units += len;
+    }
+    out
 }
 
 pub struct TrayController {
     tray: TrayIcon,
     id_map: Arc<Mutex<HashMap<MenuId, TrayAction>>>,
     last_signature: String,
+    cached_profiles: Vec<String>,
+    cached_active_profile: Option<String>,
+    cached_active_has_keymap: bool,
+    last_disk_scan: Option<Instant>,
     active_icon: Icon,
     paused_icon: Icon,
     error_icon: Icon,
@@ -82,9 +105,7 @@ impl TrayController {
         action_tx: std::sync::mpsc::Sender<TrayAction>,
         wake_ui: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, String> {
-        let active_icon = make_tray_icon(&SwitcherHealth::Active);
-        let paused_icon = make_tray_icon(&SwitcherHealth::Paused);
-        let error_icon = make_tray_icon(&SwitcherHealth::Error);
+        let (active_icon, paused_icon, error_icon) = make_tray_icons();
 
         let menu = Menu::new();
         let tray = TrayIconBuilder::new()
@@ -100,7 +121,11 @@ impl TrayController {
         let tx_menu = action_tx.clone();
         let wake_menu = Arc::clone(&wake_ui);
         MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
-            let act = map_clone.lock().unwrap().get(&ev.id).cloned();
+            let act = map_clone
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&ev.id)
+                .cloned();
             if let Some(a) = act {
                 let _ = tx_menu.send(a);
                 wake_menu();
@@ -129,23 +154,39 @@ impl TrayController {
             tray,
             id_map,
             last_signature: String::new(),
+            cached_profiles: Vec::new(),
+            cached_active_profile: None,
+            cached_active_has_keymap: false,
+            last_disk_scan: None,
             active_icon,
             paused_icon,
             error_icon,
         })
     }
 
-    pub fn sync(
-        &mut self,
-        status: &SwitcherStatus,
-        profiles: &[String],
-        profile_dir: &Path,
-    ) {
-        let active_has_keymap = status
-            .active_profile
-            .as_deref()
-            .and_then(|name| Profile::load(&profile_dir.join(format!("{name}.json"))).ok())
-            .is_some_and(|p| p.keymap_hex.is_some());
+    pub fn invalidate_cache(&mut self) {
+        self.last_disk_scan = None;
+    }
+
+    pub fn sync(&mut self, status: &SwitcherStatus, profile_dir: &Path) {
+        let now = Instant::now();
+        let active_changed = self.cached_active_profile != status.active_profile;
+        let disk_stale = self
+            .last_disk_scan
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2));
+        if disk_stale || active_changed {
+            self.cached_profiles = available_profiles(profile_dir);
+            self.cached_active_profile = status.active_profile.clone();
+            self.cached_active_has_keymap = status
+                .active_profile
+                .as_deref()
+                .and_then(|name| safe_profile_name(name).ok())
+                .and_then(|safe| Profile::load(&profile_dir.join(format!("{safe}.json"))).ok())
+                .is_some_and(|p| p.keymap_hex.is_some());
+            self.last_disk_scan = Some(now);
+        }
+        let profiles = &self.cached_profiles;
+        let active_has_keymap = self.cached_active_has_keymap;
 
         let fg_exe = status
             .current_app
@@ -187,10 +228,7 @@ impl TrayController {
         if !status.last_note.is_empty() {
             parts.push(status.last_note.clone());
         }
-        let mut tip = parts.join("\n");
-        if tip.len() > 127 {
-            tip.truncate(127);
-        }
+        let tip = truncate_utf16(&parts.join("\n"), 127);
         let _ = self.tray.set_tooltip(Some(tip));
 
         let menu = Menu::new();
@@ -238,7 +276,7 @@ impl TrayController {
         new_map.insert(quit_item.id().clone(), TrayAction::Quit);
         let _ = menu.append(&quit_item);
 
-        *self.id_map.lock().unwrap() = new_map;
+        *self.id_map.lock().unwrap_or_else(|e| e.into_inner()) = new_map;
         self.tray.set_menu(Some(Box::new(menu)));
     }
 }
@@ -269,14 +307,15 @@ thread_local! {
     static SERVICE: RefCell<Option<TrayService>> = const { RefCell::new(None) };
 }
 
+static TIMER_ID: AtomicUsize = AtomicUsize::new(0);
+
 impl TrayService {
     fn tick(&mut self) {
         while let Ok(act) = self.actions.try_recv() {
             self.handle(act);
         }
         let status = self.switcher.status();
-        let names = available_profiles(&self.profile_dir);
-        self.controller.sync(&status, &names, &self.profile_dir);
+        self.controller.sync(&status, &self.profile_dir);
     }
 
     fn show(&self, request: WindowRequest) {
@@ -301,7 +340,7 @@ impl TrayService {
                 let sampler = Arc::clone(&self.sampler);
                 std::thread::spawn(move || {
                     let ev = switcher.apply_profile(&name, true);
-                    if !ev.note.contains("failed") {
+                    if ev.ok {
                         sampler.set_active_profile(Some(name));
                     }
                 });
@@ -310,21 +349,28 @@ impl TrayService {
                 let Some(name) = self.switcher.status().active_profile else {
                     return;
                 };
-                let path = self.profile_dir.join(format!("{name}.json"));
+                let Ok(safe) = safe_profile_name(&name) else {
+                    return;
+                };
+                let path = self.profile_dir.join(format!("{safe}.json"));
                 let Ok(prof) = Profile::load(&path) else {
                     return;
                 };
                 let events = self.events.clone();
+                let sampler_ref = Arc::clone(&self.sampler);
                 self.sampler.submit_async(
                     move |kb| prof.apply_keymap(kb),
                     move |res| {
+                        if matches!(res, Ok(n) if n > 0) {
+                            sampler_ref.refresh_keymap();
+                        }
                         let _ = events.send(match res {
                             Ok(n) if n > 0 => AsyncEvent::Toast(
-                                format!("key bindings applied from '{name}'"),
+                                format!("key bindings applied from '{safe}'"),
                                 false,
                             ),
                             Ok(_) => AsyncEvent::Toast(
-                                format!("'{name}' key bindings already active"),
+                                format!("'{safe}' key bindings already active"),
                                 false,
                             ),
                             Err(e) => AsyncEvent::Toast(e, true),
@@ -332,12 +378,17 @@ impl TrayService {
                     },
                 );
             }
-            TrayAction::ReloadConfig => self.switcher.reload_config(),
+            TrayAction::ReloadConfig => {
+                self.switcher.reload_config();
+                self.controller.invalidate_cache();
+            }
             TrayAction::Quit => {
-                // Nothing is buffered: profiles and settings are written as
-                // they change. Remove the icon so it does not linger.
+                // Remove the icon and stop workers cleanly before exiting so no
+                // in-flight HID flash/config write is cut off mid-transfer.
+                kill_timer();
                 let _ = self.controller.tray.set_visible(false);
-                self.sampler.stop();
+                self.switcher.stop();
+                self.sampler.stop_and_join();
                 std::process::exit(0);
             }
         }
@@ -351,14 +402,28 @@ unsafe extern "system" fn on_timer(
     _id: usize,
     _time: u32,
 ) {
-    SERVICE.with(|s| {
-        // A native file dialog pumps messages too, so this can be re-entered.
-        if let Ok(mut slot) = s.try_borrow_mut() {
-            if let Some(service) = slot.as_mut() {
-                service.tick();
+    let _ = std::panic::catch_unwind(|| {
+        SERVICE.with(|s| {
+            // A native file dialog pumps messages too, so this can be re-entered.
+            if let Ok(mut slot) = s.try_borrow_mut() {
+                if let Some(service) = slot.as_mut() {
+                    service.tick();
+                }
+            }
+        });
+    });
+}
+
+fn kill_timer() {
+    #[cfg(windows)]
+    {
+        let id = TIMER_ID.swap(0, Ordering::Relaxed);
+        if id != 0 {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(std::ptr::null_mut(), id);
             }
         }
-    });
+    }
 }
 
 /// Start servicing the tray. False if the timer could not be created, in which
@@ -367,12 +432,14 @@ pub fn start_service(service: TrayService) -> bool {
     SERVICE.with(|s| *s.borrow_mut() = Some(service));
     #[cfg(windows)]
     unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::SetTimer(
+        let id = windows_sys::Win32::UI::WindowsAndMessaging::SetTimer(
             std::ptr::null_mut(),
             0,
             250,
             Some(on_timer),
-        ) != 0
+        );
+        TIMER_ID.store(id, Ordering::Relaxed);
+        id != 0
     }
     #[cfg(not(windows))]
     false
@@ -380,6 +447,7 @@ pub fn start_service(service: TrayService) -> bool {
 
 /// Removes the tray icon, for when the app is closing for good.
 pub fn hide_icon() {
+    kill_timer();
     SERVICE.with(|s| {
         if let Ok(slot) = s.try_borrow() {
             if let Some(service) = slot.as_ref() {
@@ -400,11 +468,11 @@ pub fn show_window(hwnd: isize) {
     #[cfg(windows)]
     if hwnd != 0 {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+            IsIconic, SetForegroundWindow, ShowWindowAsync, SW_RESTORE, SW_SHOW,
         };
         unsafe {
             let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
-            ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
+            ShowWindowAsync(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
             SetForegroundWindow(hwnd);
         }
     }
