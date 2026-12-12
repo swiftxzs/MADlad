@@ -106,7 +106,9 @@ pub struct RapidTriggerSpec {
     pub release_mm: f32,
 }
 
+#[allow(dead_code)]
 impl RapidTriggerSpec {
+    #[allow(dead_code)]
     pub fn from_device(rt: &RapidTrigger) -> Self {
         Self {
             enabled: rt.enabled,
@@ -312,6 +314,7 @@ impl Profile {
         crate::paths::atomic_write(path, text.as_bytes())
     }
 
+    #[allow(dead_code)]
     pub fn from_device(
         kb: &Mad68,
         name: &str,
@@ -503,8 +506,10 @@ impl Profile {
             };
         }
         let differ = have
-            .as_chunks::<KEYCODE_SIZE>().0.iter()
-            .zip(want.chunks_exact(KEYCODE_SIZE))
+            .as_chunks::<KEYCODE_SIZE>()
+            .0
+            .iter()
+            .zip(want.as_chunks::<KEYCODE_SIZE>().0.iter())
             .filter(|(a, b)| a != b)
             .count();
         KeymapStatus {
@@ -721,6 +726,7 @@ impl Profile {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ApplyPlan {
     pub profile_name: String,

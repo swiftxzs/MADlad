@@ -459,10 +459,11 @@ pub fn draw(
                     }
 
                     ui.add_space(12.0);
+                    let suffix = if draft.dirty { " *" } else { "" };
                     let apply_lbl = if shared.sel.is_empty() {
-                        "Apply to all keys".to_string()
+                        format!("Apply to all keys{suffix}")
                     } else {
-                        format!("Apply to {} selected key(s)", shared.sel.len())
+                        format!("Apply to {} selected key(s){suffix}", shared.sel.len())
                     };
                     if primary_btn(ui, &apply_lbl).clicked() {
                         draft.dirty = false;

@@ -71,39 +71,32 @@ pub fn capture_backup(kb: &Mad68) -> Result<serde_json::Value, String> {
     let macro_buffer_size = kb.macro_buffer_size()?;
     let macros = kb.read_macros()?;
 
-    let mut actuation = Vec::new();
-    let mut rapid_trigger = Vec::new();
-    for (row, col) in kb.iter_keys() {
-        let act_raw = kb.vendor_get(Vendor::OneTogTh, &[row as u8, col as u8])?;
-        let rt_raw = kb.vendor_get(Vendor::OneRt, &[row as u8, col as u8])?;
-        let ap = act_raw.payload();
-        let rp = rt_raw.payload();
-        if ap.len() < 6 || rp.len() < 9 {
-            return Err(format!(
-                "short actuation/RT reply for key ({row},{col}): act={} rt={}",
-                ap.len(),
-                rp.len()
-            ));
-        }
-        let act_mm = ((u16::from_be_bytes([ap[4], ap[5]]) as f32 * 0.01) * 100.0).round() / 100.0;
-        let rel_mm = ((u16::from_be_bytes([rp[5], rp[6]]) as f32 * 0.01) * 100.0).round() / 100.0;
-        let prs_mm = ((u16::from_be_bytes([rp[7], rp[8]]) as f32 * 0.01) * 100.0).round() / 100.0;
-
-        actuation.push(BackupActuationEntry {
-            row,
-            col,
-            mm: act_mm,
-            raw: hex::encode(ap),
-        });
-        rapid_trigger.push(BackupRtEntry {
-            row,
-            col,
-            enabled: rp[4] != 0,
-            press_mm: prs_mm,
-            release_mm: rel_mm,
-            raw: hex::encode(rp),
-        });
-    }
+    let act_bulk = kb.read_actuation_bulk(0, None)?;
+    let rt_bulk = kb.read_rapid_trigger_bulk(0, None)?;
+    let actuation: Vec<BackupActuationEntry> = act_bulk
+        .into_iter()
+        .enumerate()
+        .map(|(i, mm)| {
+            let (row, col) = kb.key_rowcol(i);
+            BackupActuationEntry {
+                row,
+                col,
+                mm,
+                raw: String::new(),
+            }
+        })
+        .collect();
+    let rapid_trigger: Vec<BackupRtEntry> = rt_bulk
+        .into_iter()
+        .map(|rt| BackupRtEntry {
+            row: rt.row as usize,
+            col: rt.col as usize,
+            enabled: rt.enabled,
+            press_mm: rt.press_mm,
+            release_mm: rt.release_mm,
+            raw: String::new(),
+        })
+        .collect();
 
     let mut keyboard_values = BTreeMap::new();
     let mut volatile_observations = BTreeMap::new();

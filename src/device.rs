@@ -56,6 +56,7 @@ fn from_hidapi_info(d: &hidapi::DeviceInfo) -> HidInterfaceInfo {
     }
 }
 
+#[allow(dead_code)]
 pub fn find_interfaces() -> Result<Vec<HidInterfaceInfo>, String> {
     let api = HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
     let mut list: Vec<HidInterfaceInfo> = api
@@ -146,12 +147,33 @@ impl Default for OpenOptions {
     }
 }
 
+pub trait HidTransport: Send {
+    fn write_report(&self, data: &[u8]) -> Result<usize, String>;
+    fn read_report(&self, buf: &mut [u8], timeout_ms: i32) -> Result<usize, String>;
+}
+
+struct RealHidTransport(HidDevice);
+
+impl HidTransport for RealHidTransport {
+    fn write_report(&self, data: &[u8]) -> Result<usize, String> {
+        self.0
+            .write(data)
+            .map_err(|e| format!("HID write failed: {e}"))
+    }
+
+    fn read_report(&self, buf: &mut [u8], timeout_ms: i32) -> Result<usize, String> {
+        self.0
+            .read_timeout(buf, timeout_ms)
+            .map_err(|e| format!("HID read failed: {e}"))
+    }
+}
+
 pub struct Mad68 {
     writes: bool,
     dangerous: bool,
     timeout_ms: i32,
     allow_unverified: bool,
-    dev: HidDevice,
+    dev: Box<dyn HidTransport>,
     pub info: HidInterfaceInfo,
     pub spec: BoardSpec,
     protocol_version_cached: Option<u16>,
@@ -159,6 +181,41 @@ pub struct Mad68 {
 }
 
 impl Mad68 {
+    #[cfg(test)]
+    pub(crate) fn from_transport(
+        dev: Box<dyn HidTransport>,
+        opts: OpenOptions,
+        spec: BoardSpec,
+    ) -> Self {
+        let info = HidInterfaceInfo {
+            path: CString::new("mock://mad68").unwrap(),
+            vendor_id: VENDOR_ID,
+            product_id: spec.product_id,
+            manufacturer_string: Some("Mock".into()),
+            product_string: Some(spec.name.clone()),
+            serial_number: Some("MOCK-0001".into()),
+            release_number: 0,
+            interface_number: 1,
+            usage_page: USAGE_PAGE,
+            usage: USAGE,
+        };
+        let mut kb = Self {
+            writes: opts.writes,
+            dangerous: opts.dangerous,
+            timeout_ms: opts.timeout_ms,
+            allow_unverified: opts.allow_unverified,
+            dev,
+            info,
+            spec,
+            protocol_version_cached: Some(KNOWN_PROTOCOL_VERSION),
+            populated_cache: None,
+        };
+        if let Ok(v) = kb.protocol_version() {
+            kb.protocol_version_cached = Some(v);
+        }
+        kb
+    }
+
     pub fn open(opts: OpenOptions) -> Result<Self, String> {
         let api = HidApi::new().map_err(|e| format!("HID init failed: {e}"))?;
         let iface = find_config_interface_with(&api, opts.product_id)?;
@@ -175,7 +232,7 @@ impl Mad68 {
             dangerous: opts.dangerous,
             timeout_ms: opts.timeout_ms,
             allow_unverified,
-            dev,
+            dev: Box::new(RealHidTransport(dev)),
             info: iface,
             spec,
             protocol_version_cached: None,
@@ -222,6 +279,19 @@ impl Mad68 {
         res
     }
 
+    /// Temporarily permits a user-confirmed dangerous command (calibration start /
+    /// factory reset) on the already-open handle without opening a second HID handle.
+    pub(crate) fn with_dangerous_override<R>(&mut self, f: impl FnOnce(&Mad68) -> R) -> R {
+        let prev_writes = self.writes;
+        let prev_dangerous = self.dangerous;
+        self.writes = true;
+        self.dangerous = true;
+        let res = f(self);
+        self.writes = prev_writes;
+        self.dangerous = prev_dangerous;
+        res
+    }
+
     pub fn firmware_verified(&self) -> bool {
         self.protocol_version_cached == Some(KNOWN_PROTOCOL_VERSION)
     }
@@ -230,6 +300,7 @@ impl Mad68 {
         (self.firmware_verified() && self.spec.verified) || self.allow_unverified
     }
 
+    #[allow(dead_code)]
     pub fn key_index(&self, row: usize, col: usize) -> usize {
         row * self.spec.cols + col
     }
@@ -390,10 +461,7 @@ impl Mad68 {
         let mut out_buf = [0u8; REPORT_SIZE + 1];
         out_buf[0] = 0x00;
         out_buf[1..].copy_from_slice(&packet);
-        let written = self
-            .dev
-            .write(&out_buf)
-            .map_err(|e| format!("HID write failed: {e}"))?;
+        let written = self.dev.write_report(&out_buf)?;
         if written != out_buf.len() {
             return Err(format!(
                 "HID partial write: sent {} of {} bytes",
@@ -423,10 +491,7 @@ impl Mad68 {
             }
             let remaining_ms = (deadline - now).as_millis();
             let remaining = remaining_ms.clamp(1, i32::MAX as u128) as i32;
-            let n = self
-                .dev
-                .read_timeout(&mut in_buf, remaining)
-                .map_err(|e| format!("HID read failed: {e}"))?;
+            let n = self.dev.read_report(&mut in_buf, remaining)?;
             if n == 0 {
                 continue;
             }
@@ -570,6 +635,7 @@ impl Mad68 {
         self.write_buffer(Cmd::DynamicKeymapSetBuffer, data, 0)
     }
 
+    #[allow(dead_code)]
     pub fn read_keycode(&self, layer: u8, row: u8, col: u8) -> Result<u16, String> {
         self.check_layer(layer)?;
         self.check_key_coords(row, col)?;
@@ -593,6 +659,7 @@ impl Mad68 {
 
     // HE features (single)
 
+    #[allow(dead_code)]
     pub fn read_actuation_mm(&self, row: u8, col: u8) -> Result<f32, String> {
         self.check_key_coords(row, col)?;
         let r = self.vendor_get(Vendor::OneTogTh, &[row, col])?;
@@ -606,6 +673,7 @@ impl Mad68 {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn read_rapid_trigger(&self, row: u8, col: u8) -> Result<RapidTrigger, String> {
         self.check_key_coords(row, col)?;
         let r = self.vendor_get(Vendor::OneRt, &[row, col])?;
@@ -1225,6 +1293,7 @@ impl Mad68 {
         )
     }
 
+    #[allow(dead_code)]
     pub fn read_layer_setting(&self) -> Result<u8, String> {
         Ok(self.scalar_get(Vendor::Layer)?[0])
     }

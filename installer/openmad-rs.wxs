@@ -14,6 +14,16 @@
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of openmad-rs is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
+    <!-- Close any running tray instance before upgrade/uninstall so openmad-rs.exe is not locked. -->
+    <CustomAction Id="CloseRunningApp"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="cmd.exe /c taskkill /IM openmad-rs.exe &gt;nul 2&gt;&amp;1 || exit /b 0"
+                  Execute="immediate"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CloseRunningApp" Before="InstallValidate" />
+    </InstallExecuteSequence>
+
     <Icon Id="AppIcon.ico" SourceFile="assets\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
 

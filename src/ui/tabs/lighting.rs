@@ -227,6 +227,7 @@ pub fn draw(
                         draft.r = sw[0];
                         draft.g = sw[1];
                         draft.b = sw[2];
+                        draft.dirty = true;
                         draft.update_hex_from_rgb();
                     }
                 }
@@ -247,6 +248,7 @@ pub fn draw(
                             draft.r = r;
                             draft.g = g;
                             draft.b = b;
+                            draft.dirty = true;
                         }
                     }
                     let mut rgb_u8 = [draft.r, draft.g, draft.b];
@@ -254,6 +256,7 @@ pub fn draw(
                         draft.r = rgb_u8[0];
                         draft.g = rgb_u8[1];
                         draft.b = rgb_u8[2];
+                        draft.dirty = true;
                         draft.update_hex_from_rgb();
                     }
                 });
@@ -270,6 +273,7 @@ pub fn draw(
                         }
                     }
                     if rgb_changed {
+                        draft.dirty = true;
                         draft.update_hex_from_rgb();
                     }
                 });
@@ -285,21 +289,23 @@ pub fn draw(
                     draft.r = srgb[0];
                     draft.g = srgb[1];
                     draft.b = srgb[2];
+                    draft.dirty = true;
                     draft.update_hex_from_rgb();
                 }
             });
 
             ui.add_space(10.0);
+            let suffix = if draft.dirty { " *" } else { "" };
             let apply_label = if !use_col {
                 "Color not used by this effect".to_string()
             } else if per_key {
                 if shared.sel.is_empty() {
-                    "Apply to all keys".to_string()
+                    format!("Apply to all keys{suffix}")
                 } else {
-                    format!("Apply to {} selected key(s)", shared.sel.len())
+                    format!("Apply to {} selected key(s){suffix}", shared.sel.len())
                 }
             } else {
-                format!("Apply color to {cur_name}")
+                format!("Apply color to {cur_name}{suffix}")
             };
 
             let apply_btn = ui.add_enabled(
@@ -315,6 +321,7 @@ pub fn draw(
                 .min_size(Vec2::new(ui.available_width(), 34.0)),
             );
             if apply_btn.clicked() {
+                draft.dirty = false;
                 let rgb = [draft.r, draft.g, draft.b];
                 if per_key {
                     let cols_cnt = shared.config.map(|c| c.cols).unwrap_or(15);

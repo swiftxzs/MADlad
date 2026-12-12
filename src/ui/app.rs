@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use crate::backup::{
     apply_restore, emergency_backup, plan_restore, save_backup_to_dir,
 };
-use crate::device::{Mad68, OpenOptions};
 use crate::devices;
 use crate::features::{AdvancedKey, Dks, LightInfo, TapDance};
 use crate::paths::{
@@ -33,13 +32,13 @@ use crate::switcher::{
 };
 use crate::tray::{self, TrayAction, TrayController, TrayService, WindowRequest};
 use crate::ui::home::{draw_home, HomeAction};
-use crate::ui::keyboard::build_layout;
+use crate::ui::keyboard::{build_layout, populated_indices};
 use crate::ui::modals::{draw_modal, ModalAction};
 use crate::ui::picker::PickCategory;
 use crate::ui::shell::page_title;
 use crate::ui::state::{
-    AdvEdit, AdvSlotPick, AdvSubtab, AppTriggerDraft, AsyncEvent, ConfirmPurpose, HudView,
-    LightingDraft, MacroDraft, ModalState, PerfDraft, PerfSubtab, ProfileSummary, Screen,
+    AdvEdit, AdvSlotPick, AdvSubtab, AppTriggerDraft, AsyncEvent, ConfirmPurpose, DeleteAdvKind,
+    HudView, LightingDraft, MacroDraft, ModalState, PerfDraft, PerfSubtab, ProfileSummary, Screen,
     SharedViewRefs, Tab, TextPromptPurpose, TravelGaugeState, TypedConfirmPurpose,
 };
 use crate::ui::tabs::{
@@ -57,6 +56,7 @@ pub struct OpenMadApp {
     pub window_rx: mpsc::Receiver<WindowRequest>,
     pub async_tx: mpsc::Sender<AsyncEvent>,
     pub async_rx: mpsc::Receiver<AsyncEvent>,
+    #[allow(dead_code)]
     pub no_tray: bool,
     pub allow_exit: bool,
 
@@ -255,7 +255,11 @@ impl OpenMadApp {
     }
 
     pub(crate) fn refresh_processes(&mut self) {
-        self.app_trigger_draft.running_procs = list_windowed_processes();
+        let tx = self.async_tx.clone();
+        std::thread::spawn(move || {
+            let procs = list_windowed_processes();
+            let _ = tx.send(AsyncEvent::ProcessesLoaded(procs));
+        });
     }
 
     fn reload_config(&mut self) {
@@ -471,6 +475,15 @@ impl OpenMadApp {
                     }
                     Err(e) => self.toasts.push(format!("restore failed: {e}"), true),
                 },
+                AsyncEvent::ProcessesLoaded(procs) => {
+                    self.app_trigger_draft.running_procs = procs;
+                }
+                AsyncEvent::ImportPicked(src) => {
+                    self.import_profiles_from_path(&src);
+                }
+                AsyncEvent::RestorePicked(path) => {
+                    self.plan_restore_from_path(path);
+                }
                 AsyncEvent::Toast(msg, bad) => {
                     self.toasts.push(msg, bad);
                 }
@@ -688,13 +701,10 @@ impl OpenMadApp {
                 TabAction::CalibrationFinish => {
                     let tx = self.async_tx.clone();
                     self.sampler.submit_async(
-                        |_kb| {
-                            let danger = Mad68::open(OpenOptions {
-                                writes: true,
-                                dangerous: true,
-                                ..Default::default()
+                        |kb| {
+                            kb.with_dangerous_override(|kb| {
+                                kb.vendor_set(crate::protocol::Vendor::CalibrationFinish, &[])
                             })?;
-                            danger.vendor_set(crate::protocol::Vendor::CalibrationFinish, &[])?;
                             Ok(())
                         },
                         move |res| match res {
@@ -732,19 +742,13 @@ impl OpenMadApp {
                     );
                 }
                 TabAction::DeleteAdvancedKey(idx) => {
-                    self.save_and_apply_profile(
-                        move |prof, _| {
-                            let empty = AdvancedKey::empty(idx);
-                            let list = prof.advanced_keys.get_or_insert_with(Vec::new);
-                            if let Some(existing) = list.iter_mut().find(|x| x.index == idx) {
-                                *existing = empty;
-                            } else {
-                                list.push(empty);
-                            }
-                        },
-                        true,
-                        Some("cleared"),
-                    );
+                    self.modal = ModalState::AskConfirm {
+                        title: "Delete advanced key binding?".into(),
+                        body: format!("Remove RS/SOCD binding #{idx} from this profile?"),
+                        ok_label: "Delete".into(),
+                        danger: true,
+                        purpose: ConfirmPurpose::DeleteAdvBinding(DeleteAdvKind::AdvancedKey(idx)),
+                    };
                 }
                 TabAction::SaveTapDance(td) => {
                     self.save_and_apply_profile(
@@ -758,23 +762,17 @@ impl OpenMadApp {
                             }
                         },
                         true,
-                        Some("hold/click saved"),
+                        Some("Mod-Tap saved"),
                     );
                 }
                 TabAction::DeleteTapDance(idx) => {
-                    self.save_and_apply_profile(
-                        move |prof, _| {
-                            let empty = TapDance::empty(idx);
-                            let list = prof.tap_dance.get_or_insert_with(Vec::new);
-                            if let Some(existing) = list.iter_mut().find(|x| x.index == idx) {
-                                *existing = empty;
-                            } else {
-                                list.push(empty);
-                            }
-                        },
-                        true,
-                        Some("deleted"),
-                    );
+                    self.modal = ModalState::AskConfirm {
+                        title: "Delete Mod-Tap binding?".into(),
+                        body: format!("Remove Mod-Tap binding #{idx} from this profile?"),
+                        ok_label: "Delete".into(),
+                        danger: true,
+                        purpose: ConfirmPurpose::DeleteAdvBinding(DeleteAdvKind::TapDance(idx)),
+                    };
                 }
                 TabAction::SaveDks(dks) => {
                     self.save_and_apply_profile(
@@ -792,19 +790,13 @@ impl OpenMadApp {
                     );
                 }
                 TabAction::DeleteDks(idx) => {
-                    self.save_and_apply_profile(
-                        move |prof, _| {
-                            let empty = Dks::empty(idx);
-                            let list = prof.dks.get_or_insert_with(Vec::new);
-                            if let Some(existing) = list.iter_mut().find(|x| x.index == idx) {
-                                *existing = empty;
-                            } else {
-                                list.push(empty);
-                            }
-                        },
-                        true,
-                        Some("deleted"),
-                    );
+                    self.modal = ModalState::AskConfirm {
+                        title: "Delete DKS binding?".into(),
+                        body: format!("Remove DKS binding #{idx} from this profile?"),
+                        ok_label: "Delete".into(),
+                        danger: true,
+                        purpose: ConfirmPurpose::DeleteAdvBinding(DeleteAdvKind::Dks(idx)),
+                    };
                 }
                 TabAction::SetDefaultProfile { name, make_default } => {
                     let cfg_path = switcher_config_path();
@@ -908,90 +900,16 @@ impl OpenMadApp {
                     );
                 }
                 TabAction::RestoreFromBackupFile => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .set_title("Pick a backup JSON file to inspect / restore")
-                        .add_filter("Backup JSON", &["json"])
-                        .pick_file()
-                    {
-                        let meta_ok = std::fs::metadata(&path)
-                            .map(|m| m.len() <= 16 * 1024 * 1024)
-                            .unwrap_or(false);
-                        if !meta_ok {
-                            self.toasts
-                                .push("backup file is unreadable or exceeds 16 MiB limit", true);
-                            return;
+                    let tx = self.async_tx.clone();
+                    std::thread::spawn(move || {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Pick a backup JSON file to inspect / restore")
+                            .add_filter("Backup JSON", &["json"])
+                            .pick_file()
+                        {
+                            let _ = tx.send(AsyncEvent::RestorePicked(path));
                         }
-                        match std::fs::read_to_string(&path) {
-                            Err(e) => {
-                                self.toasts
-                                    .push(format!("could not read backup: {e}"), true);
-                            }
-                            Ok(raw) => {
-                            let stripped = raw.trim_start_matches('\u{feff}');
-                            match serde_json::from_str::<serde_json::Value>(stripped) {
-                                Ok(json) => {
-                                    let tx = self.async_tx.clone();
-                                    self.sampler.submit_async(
-                                        move |kb| {
-                                            let serial = kb
-                                                .info
-                                                .serial_number
-                                                .as_deref()
-                                                .filter(|s| !s.is_empty());
-                                            let bk_serial = json
-                                                .get("device")
-                                                .and_then(|d| d.get("serial"))
-                                                .and_then(|s| s.as_str())
-                                                .filter(|s| !s.is_empty());
-                                            if let (Some(a), Some(b)) = (serial, bk_serial) {
-                                                if a != b {
-                                                    return Err(format!(
-                                                        "connected device serial {a:?} does not match backup serial {b:?}"
-                                                    ));
-                                                }
-                                            } else if serial != bk_serial {
-                                                return Err(format!(
-                                                    "connected device serial {serial:?} does not match backup serial {bk_serial:?}"
-                                                ));
-                                            } else if let Some(bk_pid) = json
-                                                .get("device")
-                                                .and_then(|d| d.get("product_id"))
-                                                .and_then(|v| v.as_u64())
-                                            {
-                                                if bk_pid != kb.info.product_id as u64 {
-                                                    return Err(format!(
-                                                        "backup product_id {bk_pid:#06x} does not match connected board {:#06x}",
-                                                        kb.info.product_id
-                                                    ));
-                                                }
-                                            }
-                                            let ch = plan_restore(kb, &json)?;
-                                            let total = ch.total();
-                                            let mut lines = Vec::new();
-                                            lines.push(format!(
-                                                "keymap: {}",
-                                                if ch.keymap.is_some() { "differs (will write)" } else { "matches" }
-                                            ));
-                                            lines.push(format!(
-                                                "macros: {}",
-                                                if ch.macros.is_some() { "differs (will write)" } else { "matches" }
-                                            ));
-                                            lines.push(format!("actuation keys to write: {}", ch.actuation.len()));
-                                            lines.push(format!("rapid trigger keys to write: {}", ch.rapid_trigger.len()));
-                                            lines.push(format!("advanced keys to write: {}", ch.advanced_keys.len()));
-                                            lines.push(format!("dks entries to write: {}", ch.dks.len()));
-                                            Ok((path, json, lines, total))
-                                        },
-                                        move |res| {
-                                            let _ = tx.send(AsyncEvent::RestorePlanned(res));
-                                        },
-                                    );
-                                }
-                                Err(e) => self.toasts.push(format!("invalid JSON: {e}"), true),
-                            }
-                            }
-                        }
-                    }
+                    });
                 }
                 TabAction::RequestFactoryReset => {
                     self.modal = ModalState::TypedConfirm {
@@ -1060,22 +978,19 @@ impl OpenMadApp {
             }
             ModalAction::CalPush { gain, preview } => {
                 set_led_gain(gain);
-                self.sampler.submit_async(
-                    move |kb| {
-                        kb.write_light_info(&LightInfo {
-                            effect: 1,
-                            speed: 0,
-                            r: preview[0],
-                            g: preview[1],
-                            b: preview[2],
-                            brightness: BRIGHTNESS_MAX,
-                        })?;
-                        let total = kb.total_keys();
-                        kb.write_all_key_colors(&vec![preview; total])?;
-                        Ok(())
-                    },
-                    |_| {},
-                );
+                self.sampler.submit_latest_preview(move |kb| {
+                    kb.write_light_info(&LightInfo {
+                        effect: 1,
+                        speed: 0,
+                        r: preview[0],
+                        g: preview[1],
+                        b: preview[2],
+                        brightness: BRIGHTNESS_MAX,
+                    })?;
+                    let total = kb.total_keys();
+                    kb.write_all_key_colors(&vec![preview; total])?;
+                    Ok(())
+                });
             }
             ModalAction::CalSave(gain) => {
                 set_led_gain(gain);
@@ -1091,22 +1006,19 @@ impl OpenMadApp {
                     ModalState::ColorCalibration { test_color, .. } => *test_color,
                     _ => [255, 255, 255],
                 };
-                self.sampler.submit_async(
-                    move |kb| {
-                        kb.write_light_info(&LightInfo {
-                            effect: 1,
-                            speed: 0,
-                            r: preview[0],
-                            g: preview[1],
-                            b: preview[2],
-                            brightness: BRIGHTNESS_MAX,
-                        })?;
-                        let total = kb.total_keys();
-                        kb.write_all_key_colors(&vec![preview; total])?;
-                        Ok(())
-                    },
-                    |_| {},
-                );
+                self.sampler.submit_latest_preview(move |kb| {
+                    kb.write_light_info(&LightInfo {
+                        effect: 1,
+                        speed: 0,
+                        r: preview[0],
+                        g: preview[1],
+                        b: preview[2],
+                        brightness: BRIGHTNESS_MAX,
+                    })?;
+                    let total = kb.total_keys();
+                    kb.write_all_key_colors(&vec![preview; total])?;
+                    Ok(())
+                });
                 self.toasts.push("calibration reset to default", false);
             }
             ModalAction::CalClose(before) => {
@@ -1330,7 +1242,56 @@ impl OpenMadApp {
                             );
                         }
                     }
-                    ConfirmPurpose::DeleteAdvBinding => {}
+                    ConfirmPurpose::DeleteAdvBinding(kind) => match kind {
+                        DeleteAdvKind::AdvancedKey(idx) => {
+                            self.save_and_apply_profile(
+                                move |prof, _| {
+                                    let empty = AdvancedKey::empty(idx);
+                                    let list = prof.advanced_keys.get_or_insert_with(Vec::new);
+                                    if let Some(existing) = list.iter_mut().find(|x| x.index == idx)
+                                    {
+                                        *existing = empty;
+                                    } else {
+                                        list.push(empty);
+                                    }
+                                },
+                                true,
+                                Some("binding deleted"),
+                            );
+                        }
+                        DeleteAdvKind::TapDance(idx) => {
+                            self.save_and_apply_profile(
+                                move |prof, _| {
+                                    let empty = TapDance::empty(idx);
+                                    let list = prof.tap_dance.get_or_insert_with(Vec::new);
+                                    if let Some(existing) = list.iter_mut().find(|x| x.index == idx)
+                                    {
+                                        *existing = empty;
+                                    } else {
+                                        list.push(empty);
+                                    }
+                                },
+                                true,
+                                Some("binding deleted"),
+                            );
+                        }
+                        DeleteAdvKind::Dks(idx) => {
+                            self.save_and_apply_profile(
+                                move |prof, _| {
+                                    let empty = Dks::empty(idx);
+                                    let list = prof.dks.get_or_insert_with(Vec::new);
+                                    if let Some(existing) = list.iter_mut().find(|x| x.index == idx)
+                                    {
+                                        *existing = empty;
+                                    } else {
+                                        list.push(empty);
+                                    }
+                                },
+                                true,
+                                Some("binding deleted"),
+                            );
+                        }
+                    },
                 }
             }
             ModalAction::TypedConfirmAccept(purpose) => {
@@ -1339,13 +1300,10 @@ impl OpenMadApp {
                     TypedConfirmPurpose::CalibrateStart => {
                         let tx = self.async_tx.clone();
                         self.sampler.submit_async(
-                            |_kb| {
-                                let danger = Mad68::open(OpenOptions {
-                                    writes: true,
-                                    dangerous: true,
-                                    ..Default::default()
+                            |kb| {
+                                kb.with_dangerous_override(|kb| {
+                                    kb.vendor_set(crate::protocol::Vendor::CalibrationStart, &[])
                                 })?;
-                                danger.vendor_set(crate::protocol::Vendor::CalibrationStart, &[])?;
                                 Ok(())
                             },
                             move |res| match res {
@@ -1381,12 +1339,7 @@ impl OpenMadApp {
                         self.sampler.submit_async(
                             move |kb| {
                                 let backup = emergency_backup(kb, &bdir)?;
-                                let danger = Mad68::open(OpenOptions {
-                                    writes: true,
-                                    dangerous: true,
-                                    ..Default::default()
-                                })?;
-                                danger.cmd(Cmd::EepromReset, &[])?;
+                                kb.with_dangerous_override(|kb| kb.cmd(Cmd::EepromReset, &[]))?;
                                 Ok(backup)
                             },
                             move |res| match res {
@@ -1424,23 +1377,124 @@ impl OpenMadApp {
         }
     }
 
+    fn plan_restore_from_path(&mut self, path: PathBuf) {
+        let meta_ok = std::fs::metadata(&path)
+            .map(|m| m.len() <= 16 * 1024 * 1024)
+            .unwrap_or(false);
+        if !meta_ok {
+            self.toasts
+                .push("backup file is unreadable or exceeds 16 MiB limit", true);
+            return;
+        }
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(r) => r,
+            Err(e) => {
+                self.toasts.push(format!("could not read backup: {e}"), true);
+                return;
+            }
+        };
+        let stripped = raw.trim_start_matches('\u{feff}');
+        let json = match serde_json::from_str::<serde_json::Value>(stripped) {
+            Ok(v) => v,
+            Err(e) => {
+                self.toasts.push(format!("invalid JSON: {e}"), true);
+                return;
+            }
+        };
+        let tx = self.async_tx.clone();
+        self.sampler.submit_async(
+            move |kb| {
+                let serial = kb
+                    .info
+                    .serial_number
+                    .as_deref()
+                    .filter(|s| !s.is_empty());
+                let bk_serial = json
+                    .get("device")
+                    .and_then(|d| d.get("serial"))
+                    .and_then(|s| s.as_str())
+                    .filter(|s| !s.is_empty());
+                if let (Some(a), Some(b)) = (serial, bk_serial) {
+                    if a != b {
+                        return Err(format!(
+                            "connected device serial {a:?} does not match backup serial {b:?}"
+                        ));
+                    }
+                } else if serial != bk_serial {
+                    return Err(format!(
+                        "connected device serial {serial:?} does not match backup serial {bk_serial:?}"
+                    ));
+                } else if let Some(bk_pid) = json
+                    .get("device")
+                    .and_then(|d| d.get("product_id"))
+                    .and_then(|v| v.as_u64())
+                {
+                    if bk_pid != kb.info.product_id as u64 {
+                        return Err(format!(
+                            "backup product_id {bk_pid:#06x} does not match connected board {:#06x}",
+                            kb.info.product_id
+                        ));
+                    }
+                }
+                let ch = plan_restore(kb, &json)?;
+                let total = ch.total();
+                let mut lines = Vec::new();
+                lines.push(format!(
+                    "keymap: {}",
+                    if ch.keymap.is_some() {
+                        "differs (will write)"
+                    } else {
+                        "matches"
+                    }
+                ));
+                lines.push(format!(
+                    "macros: {}",
+                    if ch.macros.is_some() {
+                        "differs (will write)"
+                    } else {
+                        "matches"
+                    }
+                ));
+                lines.push(format!("actuation keys to write: {}", ch.actuation.len()));
+                lines.push(format!(
+                    "rapid trigger keys to write: {}",
+                    ch.rapid_trigger.len()
+                ));
+                lines.push(format!(
+                    "advanced keys to write: {}",
+                    ch.advanced_keys.len()
+                ));
+                lines.push(format!("dks entries to write: {}", ch.dks.len()));
+                Ok((path, json, lines, total))
+            },
+            move |res| {
+                let _ = tx.send(AsyncEvent::RestorePlanned(res));
+            },
+        );
+    }
+
     fn export_single_profile(&mut self, name: &str) {
         let src = self.profile_dir.join(format!("{name}.json"));
         let Ok(raw) = std::fs::read_to_string(&src) else {
             self.toasts.push("could not read profile", true);
             return;
         };
-        if let Some(dest) = rfd::FileDialog::new()
-            .set_title("Export profile")
-            .set_file_name(format!("{name}.json"))
-            .add_filter("Profile files", &["json"])
-            .save_file()
-        {
-            match std::fs::write(&dest, raw) {
-                Ok(()) => self.toasts.push(format!("exported {name}"), false),
-                Err(e) => self.toasts.push(format!("export failed: {e}"), true),
+        let name = name.to_string();
+        let tx = self.async_tx.clone();
+        std::thread::spawn(move || {
+            if let Some(dest) = rfd::FileDialog::new()
+                .set_title("Export profile")
+                .set_file_name(format!("{name}.json"))
+                .add_filter("Profile files", &["json"])
+                .save_file()
+            {
+                let msg = match std::fs::write(&dest, raw) {
+                    Ok(()) => (format!("exported {name}"), false),
+                    Err(e) => (format!("export failed: {e}"), true),
+                };
+                let _ = tx.send(AsyncEvent::Toast(msg.0, msg.1));
             }
-        }
+        });
     }
 
     fn export_all_profiles(&mut self) {
@@ -1454,38 +1508,55 @@ impl OpenMadApp {
                 }
             }
         }
+        let count = self.profiles.len();
         let bundle = serde_json::json!({
             "kind": "mad68-profile-bundle",
             "exported": chrono::Local::now().to_rfc3339(),
             "profiles": profiles_json,
         });
-        if let Some(dest) = rfd::FileDialog::new()
-            .set_title("Export all profiles")
-            .set_file_name("mad68-profiles.json")
-            .add_filter("Profile files", &["json"])
-            .save_file()
-        {
-            if let Ok(text) = serde_json::to_string_pretty(&bundle) {
-                match std::fs::write(&dest, text) {
-                    Ok(()) => self
-                        .toasts
-                        .push(format!("exported {} profile(s)", self.profiles.len()), false),
-                    Err(e) => self.toasts.push(format!("export failed: {e}"), true),
+        let tx = self.async_tx.clone();
+        std::thread::spawn(move || {
+            if let Some(dest) = rfd::FileDialog::new()
+                .set_title("Export all profiles")
+                .set_file_name("mad68-profiles.json")
+                .add_filter("Profile files", &["json"])
+                .save_file()
+            {
+                if let Ok(text) = serde_json::to_string_pretty(&bundle) {
+                    let msg = match std::fs::write(&dest, text) {
+                        Ok(()) => (format!("exported {count} profile(s)"), false),
+                        Err(e) => (format!("export failed: {e}"), true),
+                    };
+                    let _ = tx.send(AsyncEvent::Toast(msg.0, msg.1));
                 }
             }
-        }
+        });
     }
 
     pub(crate) fn import_profiles(&mut self) {
-        let Some(src) = rfd::FileDialog::new()
-            .set_title("Import profile")
-            .add_filter("Profile files", &["json"])
-            .add_filter("All files", &["*"])
-            .pick_file()
-        else {
+        let tx = self.async_tx.clone();
+        std::thread::spawn(move || {
+            if let Some(src) = rfd::FileDialog::new()
+                .set_title("Import profile")
+                .add_filter("Profile files", &["json"])
+                .add_filter("All files", &["*"])
+                .pick_file()
+            {
+                let _ = tx.send(AsyncEvent::ImportPicked(src));
+            }
+        });
+    }
+
+    fn import_profiles_from_path(&mut self, src: &std::path::Path) {
+        let meta_ok = std::fs::metadata(src)
+            .map(|m| m.len() <= 16 * 1024 * 1024)
+            .unwrap_or(false);
+        if !meta_ok {
+            self.toasts
+                .push("file is unreadable or exceeds 16 MiB limit", true);
             return;
-        };
-        let Ok(raw) = std::fs::read_to_string(&src) else {
+        }
+        let Ok(raw) = std::fs::read_to_string(src) else {
             self.toasts.push("could not read file", true);
             return;
         };
@@ -1734,6 +1805,70 @@ impl OpenMadApp {
                 ui.add_space(24.0);
             });
         });
+
+        // Keyboard shortcuts when no modal is open and no text input has focus.
+        if matches!(self.modal, ModalState::None) && !ctx.wants_keyboard_input() {
+            let (esc, ctrl_a, ctrl_s) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Escape),
+                    i.modifiers.command && i.key_pressed(egui::Key::A),
+                    i.modifiers.command && i.key_pressed(egui::Key::S),
+                )
+            });
+            if esc && !self.sel.is_empty() {
+                self.sel.clear();
+            }
+            if ctrl_a
+                && self.hud_view == HudView::Equipment
+                && matches!(self.tab, Tab::Performance | Tab::LightingSetting)
+            {
+                let cols = self.config.as_ref().map(|c| c.cols).unwrap_or(15);
+                let rows = self.config.as_ref().map(|c| c.rows).unwrap_or(5);
+                let pop = self
+                    .config
+                    .as_ref()
+                    .map(|c| c.populated.as_slice())
+                    .unwrap_or(&[]);
+                let (layout, _) = build_layout(rows, cols, pop);
+                self.sel = populated_indices(&layout, cols, pop);
+            }
+            if ctrl_s {
+                if self.hud_view == HudView::Macros {
+                    tab_actions.push(TabAction::SaveMacroSlot {
+                        index: self.macro_draft.selected_slot,
+                        steps: self.macro_draft.steps.clone(),
+                    });
+                } else if self.tab == Tab::LightingSetting {
+                    tab_actions.push(TabAction::SaveLightingFlash);
+                } else if self.tab == Tab::Performance && self.perf_draft.dirty {
+                    let cols = self.config.as_ref().map(|c| c.cols).unwrap_or(15);
+                    let rows = self.config.as_ref().map(|c| c.rows).unwrap_or(5);
+                    let pop = self
+                        .config
+                        .as_ref()
+                        .map(|c| c.populated.as_slice())
+                        .unwrap_or(&[]);
+                    let indices: Vec<usize> = if self.sel.is_empty() {
+                        let (layout, _) = build_layout(rows, cols, pop);
+                        populated_indices(&layout, cols, pop).into_iter().collect()
+                    } else {
+                        self.sel.iter().copied().collect()
+                    };
+                    let keys = indices
+                        .into_iter()
+                        .map(|i| (i / cols, i % cols))
+                        .collect();
+                    self.perf_draft.dirty = false;
+                    tab_actions.push(TabAction::ApplyActuationAndRt {
+                        keys,
+                        act_mm: self.perf_draft.act_mm,
+                        rt_enabled: self.perf_draft.rt_enabled,
+                        rt_press_mm: self.perf_draft.rt_press_mm,
+                        rt_release_mm: self.perf_draft.rt_release_mm,
+                    });
+                }
+            }
+        }
 
         self.process_tab_actions(tab_actions);
     }

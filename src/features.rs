@@ -167,6 +167,7 @@ pub struct LightInfo {
 }
 
 impl LightInfo {
+    #[allow(dead_code)]
     pub fn color_hex(&self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }

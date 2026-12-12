@@ -11,10 +11,8 @@ use std::time::{Duration, Instant};
 // Surfaces
 pub const BG: Color32 = Color32::from_rgb(0x12, 0x13, 0x16);
 pub const PANEL_BG: Color32 = Color32::from_rgb(0x1A, 0x1C, 0x21);
-pub const PANEL_SOLID: Color32 = PANEL_BG;
 pub const NESTED_BG: Color32 = Color32::from_rgb(0x22, 0x25, 0x2C);
 pub const SIDEBAR_BG: Color32 = Color32::from_rgb(0x16, 0x17, 0x1B);
-pub const FIELD_BG: Color32 = NESTED_BG;
 pub const BORDER: Color32 = Color32::from_rgb(0x2E, 0x32, 0x3B);
 pub const BORDER_HI: Color32 = Color32::from_rgb(0x45, 0x4B, 0x58);
 

@@ -31,6 +31,7 @@ pub enum Tab {
     OtherSettings,
 }
 
+#[allow(dead_code)]
 impl Tab {
     pub const ALL: [Self; 6] = [
         Self::ChangeKeySetting,
@@ -203,6 +204,7 @@ pub struct LightingDraft {
     pub g: u8,
     pub b: u8,
     pub hex_str: String,
+    pub dirty: bool,
 }
 
 impl Default for LightingDraft {
@@ -216,12 +218,14 @@ impl Default for LightingDraft {
             g: 255,
             b: 255,
             hex_str: "#ffffff".into(),
+            dirty: false,
         }
     }
 }
 
 impl LightingDraft {
     pub fn sync_from_profile(&mut self, prof: &Profile) {
+        self.dirty = false;
         let has_light = prof.light.is_some();
         let li = prof.light.clone().unwrap_or_default();
         self.effect = li.effect;
@@ -366,6 +370,7 @@ impl Default for MacroDraft {
     }
 }
 
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone)]
 pub enum TextPromptPurpose {
     NewProfile,
@@ -374,10 +379,17 @@ pub enum TextPromptPurpose {
 }
 
 #[derive(Debug, Clone)]
+pub enum DeleteAdvKind {
+    AdvancedKey(u8),
+    TapDance(u8),
+    Dks(u8),
+}
+
+#[derive(Debug, Clone)]
 pub enum ConfirmPurpose {
     DeleteProfile(String),
     SaveOnboard(String),
-    DeleteAdvBinding,
+    DeleteAdvBinding(DeleteAdvKind),
 }
 
 #[derive(Debug, Clone)]
@@ -435,6 +447,7 @@ pub enum ModalState {
     },
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ProfileSummary {
     pub name: String,
@@ -449,10 +462,14 @@ pub enum AsyncEvent {
     BackupFinished(Result<PathBuf, String>),
     RestorePlanned(Result<(PathBuf, serde_json::Value, Vec<String>, usize), String>),
     RestoreApplied(Result<String, String>),
+    ProcessesLoaded(Vec<RunningProcess>),
+    ImportPicked(PathBuf),
+    RestorePicked(PathBuf),
     Toast(String, bool),
     RefreshProfilesAndConfig,
 }
 
+#[allow(dead_code)]
 pub struct SharedViewRefs<'a> {
     pub config: Option<&'a FullConfig>,
     pub snapshot: &'a Snapshot,

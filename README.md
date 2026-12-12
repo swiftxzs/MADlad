@@ -1,63 +1,162 @@
 # openmad-rs
 
-Native Rust + egui configurator and local driver for Madlions Hall-effect keyboards on Windows. No browser, no local web server, no network access.
+Native Rust + `egui` local driver and configurator for Madlions Hall-effect (magnetic switch) keyboards on Windows. One native window, no browser, no local web server, no background telemetry, and no network access.
 
-> Fork of [OpenMAD](https://github.com/acciaw/OpenMAD) by Acciaw, rewritten in Rust. Protocol definitions and profile format originate from OpenMAD. Unofficial project, not affiliated with or endorsed by Acciaw or Madlions.
+![openmad-rs Performance tab](assets/screenshot.png)
+
+> **Attribution:** Fork of [OpenMAD](https://github.com/acciaw/OpenMAD) by Acciaw, rewritten in Rust with a native desktop interface. Protocol definitions, HID packet layouts, and the JSON profile/backup formats originate from OpenMAD. This is an unofficial community project, not affiliated with or endorsed by Acciaw or Madlions.
 >
-> **Use at your own risk.** Back up your keyboard first (`openmad-rs backup` or **Device → Take backup**).
+> **Safety notice:** Back up your keyboard before making changes (`openmad-rs backup` or **Device → Take backup**). Use at your own risk.
+
+---
 
 ## Features
 
-- Per-key actuation, Rapid Trigger, dead zones, and live switch-travel graph
-- Multi-layer key remapping, onboard macros (M1–M16), and advanced keys (DKS, Mod-Tap, Rappy Snappy, SOCD)
-- Global and per-key RGB lighting with LED channel calibration (can be hidden for non-RGB boards)
-- Named profiles with automatic per-application switching (volatile RAM writes by default; explicit flash save)
-- Optional system-tray background mode and per-user Windows MSI installer
+### Performance & Magnetic Switch Tuning
+- **Per-key actuation point**: Set global or per-key actuation depth in `0.01 mm` steps with a live switch-travel gauge and scrolling trace graph.
+- **Rapid Trigger (RT)**: Per-key toggle with independent press (re-trigger) and release (reset) sensitivity in `0.01 mm` steps.
+- **Dead zones**: Configurable top (press) and bottom (lift/reset) dead-band margins in millimeters.
+- **Switch calibration**: Guided start/finish calibration behind a typed confirmation gate (`CALIBRATE`) with live calibrated-key count (`calibrated / total`).
+- **Controller flags**: Swap WASD/arrow keys, Mac Base mode, Windows key lock, 6-key rollover (6KRO) toggle, false-touch prevention (bottom-out optimization), RGB area flag, and numeric game mode.
 
-## Build & Run
+### Multi-Layer Key Remapping
+- **4 layers**: `Win Base`, `Win Fn`, `Mac Base`, and `Mac Fn` (consistent across Remap and Advanced Keys).
+- **Categorized key picker**: Full 100% keyboard layout picker, System/media keys, Macro slots (`M1`–`M16`), and Light Effect keys (hidden automatically when RGB lighting is disabled).
+- **Onboard keymap awareness**: Detects whether the active profile's saved keymap matches the keyboard, diffs mismatches key-by-key, and lets you explicitly **Apply to board** or **Capture from board**. Automatic profile switching never overwrites permanent keymap flash.
+
+### Advanced Keys (Hall-Effect Bindings)
+- **Dynamic Key Stroke (DKS)**: 4-action multi-point travel bindings per slot with 10-bit press/hold/release stage matrix.
+- **Mod-Tap (MT)**: Independent tap and hold keycodes with configurable hold threshold timer (`ms`).
+- **Rappy Snappy (RS)**: Compares two bound keys and prioritizes the deeper-pressed switch, with configurable actuation level and quick-trigger toggle.
+- **SOCD (Snap Tap)**: Opposing-key resolution modes (`SOCD`, last-input priority, key-1/key-2 priority, neutral) with layer-aware binding and confirmation before deleting bindings.
+
+### Onboard Macros (`M1`–`M16`)
+- **Live keystroke recorder**: Captures key down/up events and inter-key delays (`ms`) directly in the app (pauses automatically when typing in text fields or switching tabs).
+- **Manual step editor**: Add, inspect, and remove `tap`, `down`, `up`, `delay` (clamped safely to `65024 ms`), and ASCII `text` steps.
+- **EEPROM safety**: Rejects `0x00` keycodes and out-of-range delays that would inject a NUL macro terminator, and fails safely instead of truncating tail slots on buffer overflow.
+
+### RGB Lighting & LED Calibration
+- **Global lighting effects**: Full controller effect list (static, animated, and custom), brightness (`0..=210`), speed, swatches, hex input, RGB sliders, and 2D HSV picker.
+- **Per-key RGB**: Select individual keys or the entire board under `1. Customization` to paint per-key colors and save to onboard memory.
+- **LED channel calibration**: Live-preview R/G/B gain calibration modal to correct unbalanced switch LEDs, stored locally in `led_gain.json`.
+- **Non-RGB mode**: Enable **App (Preferences) → Hide RGB lighting** to hide lighting tabs and pickers without erasing lighting data from saved profiles.
+
+### Named Profiles & Automatic App Switching
+- **Profile management**: Create, rename, duplicate, delete, export (single or all-profile bundle), and import JSON profiles. Imported profiles automatically strip app-trigger rules so they never hijack another profile's app binding.
+- **Automatic foreground switching**: Bind any profile to one or more executables (supports `*` and `?` wildcards, case-insensitive) and/or window title substrings, or designate a fallback **Default** profile.
+- **Flash-friendly switching**: Profile switches write to volatile controller RAM (`FlashOp::Normal`) by default, avoiding unnecessary flash wear. Use **Save to board** to explicitly commit a profile to flash (uses a single `EraseAndWrite` on the final chunk of each bulk transfer).
+- **Onboard state tracking**: Tracks which profile is currently committed to flash (`onboard.json`) and keeps `switcher.json` synchronized on profile rename or delete.
+
+### Backup, Restore & Board Diagnostics
+- **Full onboard backup**: Captures keymap, macros, bulk actuation/Rapid Trigger tables, advanced keys, DKS, lighting, and controller scalars into timestamped JSON files under `backups/`.
+- **Safe restore**: Verifies `backup_version`, `keymap.sha256`, `macros.sha256`, USB serial / product ID, matrix bounds, and travel ranges before previewing diffs and applying changes.
+- **Automatic emergency backup**: Factory reset (`ERASE` typed confirmation) automatically saves a restorable pre-reset snapshot to `backups/` before sending `EepromReset`.
+- **Board diagnostics**: Generates a JSON hardware report under `reports/` (with an optional volatile single-key write probe) and builds a pre-filled GitHub issue URL for adding or verifying new board models.
+
+### System Tray & Resource Management
+- **Optional tray mode**: Closing the window quits by default; enable **App (Preferences) → Keep running in the tray when I close the window** to keep auto-switching active in the background.
+- **Tray menu**: Shows active profile, foreground app, auto-switch pause/resume toggle, quick profile switcher, apply-active-keymap shortcut, config reload, and clean quit (drains/joins worker threads before exiting).
+- **Adaptive polling**: Live key travel polls only when the window is visible and on a board tab, throttles when unfocused, and pauses completely when minimized, hidden in the tray, or on non-board tabs.
+- **Single-instance guard**: Enforces one running copy per data folder via a canonicalized SHA-256 named Windows event; launching a second copy brings the existing window to the front.
+
+---
+
+## Keyboard Shortcuts
+
+When no modal or text field has focus:
+
+| Shortcut | Scope | Action |
+|---|---|---|
+| `Ctrl+A` | Performance / Lighting | Select all populated keys on the board |
+| `Escape` | Any board tab | Clear key selection (or close active modal) |
+| `Ctrl+S` | Performance / Lighting / Macros | Apply dirty travel settings, save lighting to board, or save current macro slot |
+
+---
+
+## CLI Reference
 
 ```powershell
-cargo build --release
-target\release\openmad-rs.exe
+openmad-rs.exe [OPTIONS] [COMMAND]
 ```
 
-### CLI Options & Commands
+### Options
+- `--minimized` — Start hidden in the system tray (forces window visible if tray initialization fails).
+- `--no-tray` — Disable the system tray icon (closing the window always quits).
+- `--dry-run` — Evaluate and log auto-switch rules without writing to the keyboard.
+- `--interval <SECONDS>` — Live telemetry sweep interval in seconds (default `0.03`, clamped to `0.005..=60.0`).
 
-- `--minimized` — start hidden in the system tray
-- `--no-tray` — disable the tray icon (closing the window quits)
-- `--dry-run` — log auto-switch decisions without writing to the keyboard
-- `--interval <secs>` — live telemetry polling interval (default `0.03`, clamped to `0.005..=60.0`)
-- `backup` — write a full read-only onboard backup JSON to `backups/`
-- `restore <file> [--apply] [--force]` — diff or restore a backup JSON (`--force` allows restore when no USB serial is present)
+### Subcommands
+- `openmad-rs backup` — Capture a full read-only onboard backup JSON into `backups/`.
+- `openmad-rs restore <FILE> [--apply] [--force]` — Diff a backup JSON against the connected keyboard. Pass `--apply` to write changes; pass `--force` only if the device or backup lacks a USB serial number.
 
-Quit the original Python OpenMAD before running `openmad-rs` so both apps do not write to the keyboard concurrently.
+> Quit the original Python OpenMAD before running `openmad-rs` so two drivers do not send competing HID packets to the same keyboard.
 
-## Installer
+---
+
+## Architecture & Safety Model
+
+- **Single-owner HID worker (`Sampler`)**: All live telemetry, UI writes, tray actions, auto-switcher applies, calibration, and diagnostics execute serially on one HID thread — preventing concurrent `HidDevice` opens and packet interleaving.
+- **Coalesced live previews**: Rapid slider drags (such as LED calibration) use a latest-wins preview slot instead of queueing unbounded HID writes.
+- **Write-lock policy**: Commands are checked against `Cmd` / `Vendor` / `VialPrefix` allowlists. Unknown opcodes and `Cmd::Unhandled` are rejected; writes are blocked on unlisted boards or unconfirmed protocol versions unless explicitly unlocked under **Device**; destructive commands (`EepromReset`, `BootloaderJump`, `CalibrationStart`) require typed confirmation.
+- **Atomic storage**: Profiles, settings, switcher config, onboard state, and backups are written via sibling temp files + atomic rename. `switcher.log` rotates automatically at `1 MiB`.
+
+---
+
+## Data Directory
+
+All user data lives in `%APPDATA%\OpenMAD` (compatible with upstream OpenMAD profiles and backups). Override with `OPENMAD_DATA_DIR`, or click **App (Preferences) → Open data folder**. Debug builds launched from a source checkout use the checkout directory.
+
+| Path | Purpose |
+|---|---|
+| `profiles/<name>.json` | Named keyboard profiles (actuation, RT, lighting, advanced keys, triggers, optional keymap) |
+| `switcher.json` | Auto-switcher rules, default profile, debounce/dwell timings, enabled state |
+| `switcher.log` | Auto-switch history (rotates to `switcher.log.old` at `1 MiB`) |
+| `settings.json` | App preferences (`start_at_login`, `close_to_tray`, `hide_lighting`) |
+| `onboard.json` | Last profile explicitly committed to keyboard flash |
+| `led_gain.json` | Per-channel R/G/B LED calibration gains |
+| `unlocked_boards.json` | Unverified PIDs explicitly unlocked by the user for writing |
+| `backups/*.json` | Manual and automatic pre-factory-reset onboard snapshots |
+| `reports/*.json` | Generated hardware diagnostic reports |
+
+---
+
+## Build, Test & Installer
+
+### Requirements
+- Rust stable toolchain (MSVC target on Windows)
+- Optional for MSI builds: WiX v5 (`dotnet tool install --global wix --version 5.0.2`)
+
+### Build & Test
+
+```powershell
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
+cargo build --release
+```
+
+### Build MSI Installer
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
 ```
 
-Outputs `dist\openmad-rs-<version>-x64.msi` (requires the WiX v5 .NET tool). Installs per-user into `%LOCALAPPDATA%\Programs\openmad-rs` with a Start Menu shortcut and cleans up the `Run` startup registry entry on uninstall. The MSI is unsigned.
+Outputs `dist\openmad-rs-<version>-x64.msi`:
+- Per-user install into `%LOCALAPPDATA%\Programs\openmad-rs` (no admin rights required)
+- Bundles `openmad-rs.exe`, `README.md`, and `version.ini`
+- Creates a Start Menu shortcut, closes any running tray instance before upgrade/uninstall, and removes the `HKCU\...\Run\openmad-rs` startup entry on uninstall
+- The MSI is unsigned
 
-## Tray & Resource Use
+### Fonts
+Uses `Inter` and `JetBrains Mono` if installed on the system or placed in a `fonts\` folder next to `openmad-rs.exe` (`Inter-Regular.ttf`, `Inter-SemiBold.ttf`, `JetBrainsMono-Regular.ttf`), falling back to `Segoe UI` and `Consolas`.
 
-Closing the window exits by default. To keep auto-switching active in the tray, enable **App (Preferences) → Keep running in the tray when I close the window**.
-
-- Live key travel polls only while the window is visible and on a board tab.
-- Polling slows down when unfocused and pauses completely when minimized, hidden in the tray, or on non-board tabs.
-- All HID access is serialized through a single worker thread.
-
-## Appearance & Data
-
-- Uses `Inter` and `JetBrains Mono` if installed or placed in a `fonts\` folder next to the executable; falls back to `Segoe UI` and `Consolas`.
-- Non-RGB keyboards: enable **App (Preferences) → Hide RGB lighting**. Profiles retain their lighting fields.
-- Data directory: `%APPDATA%\OpenMAD` (compatible with upstream OpenMAD profiles and backups). Override with `OPENMAD_DATA_DIR`. Debug builds launched from a source checkout use the checkout directory.
+---
 
 ## Supported Keyboards
 
-Defined in [`src/devices.rs`](src/devices.rs) (VID `0x373B`). Writing is locked if a board is unlisted or reports a protocol version other than `9`, unless explicitly unlocked under **Device**.
+Defined in [`src/devices.rs`](src/devices.rs) under USB VID `0x373B` (usage page `0xFF60`, usage `0x61`). Writing is allowed by default only on verified boards reporting protocol version `9`. Unverified or unlisted boards open read-only until unlocked under **Device** (or confirmed via a diagnostic board report).
+
+---
 
 ## License
 
-[GNU General Public License v3.0](LICENSE).
+[GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).

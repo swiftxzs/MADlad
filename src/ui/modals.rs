@@ -136,6 +136,11 @@ pub fn draw_modal(ctx: &egui::Context, modal: &mut ModalState) -> ModalAction {
                     if ui.button("Import profiles...").clicked() {
                         act = ModalAction::ImportProfiles;
                     }
+                    if ui.button("Open data folder").clicked() {
+                        let dir = crate::paths::data_dir();
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = open::that(&dir);
+                    }
                 });
                 ui.label(
                     RichText::new(

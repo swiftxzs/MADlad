@@ -519,9 +519,9 @@ pub fn draw(
                                 }
                                 ui.end_row();
 
-                                for row in 0..4 {
-                                    let lbl = if acts[row].keycode != 0 {
-                                        kc_name(acts[row].keycode)
+                                for (row, act) in acts.iter_mut().enumerate().take(4) {
+                                    let lbl = if act.keycode != 0 {
+                                        kc_name(act.keycode)
                                     } else {
                                         String::new()
                                     };
@@ -539,7 +539,7 @@ pub fn draw(
                                         ));
                                     }
                                     for col in 0..4 {
-                                        let on = ((acts[row].status >> col) & 1) != 0;
+                                        let on = ((act.status >> col) & 1) != 0;
                                         let btn = egui::Button::new(
                                             RichText::new(if on { "●" } else { "+" })
                                                 .size(16.0)
@@ -547,7 +547,7 @@ pub fn draw(
                                         )
                                         .min_size(Vec2::new(64.0, 38.0));
                                         if ui.add(btn).clicked() {
-                                            acts[row].status ^= 1 << col;
+                                            act.status ^= 1 << col;
                                         }
                                     }
                                     ui.end_row();

@@ -2,6 +2,7 @@
 /*
 !/.gitignore
 !/.cargo/
+!/.github/
 !/assets/
 !/installer/
 !/src/

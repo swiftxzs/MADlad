@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{OnceLock, RwLock};
 
+#[allow(dead_code)]
 pub const VENDOR_ID: u16 = 0x373B;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +82,8 @@ const BOARD_DEFS: &[BoardDef] = &[
     BoardDef { product_id: 0x10B9, name: "MAD\x2068\x20LIGHT", rows: 5, cols: 15, layers: 4, bootloader_id: 0x2062, verified: true },
     BoardDef { product_id: 0x10BA, name: "MAD 60 LIGHT", rows: 5, cols: 14, layers: 4, bootloader_id: 0x205E, verified: true },
     BoardDef { product_id: 0x10BB, name: "MAD 60 LIGHT", rows: 5, cols: 14, layers: 4, bootloader_id: 0x2060, verified: true },
-    BoardDef { product_id: 0x10BC, name: "MAD\x2060\x20Pro", rows: 5, cols: 15, layers: 4, bootloader_id: 0x2063, verified: true },
+    // Unverified until hardware-confirmed: listed as 15 cols despite "MAD 60 Pro" naming.
+    BoardDef { product_id: 0x10BC, name: "MAD\x2060\x20Pro", rows: 5, cols: 15, layers: 4, bootloader_id: 0x2063, verified: false },
     BoardDef { product_id: 0x10BD, name: "MAD 68 Pro", rows: 5, cols: 15, layers: 4, bootloader_id: 0x2064, verified: true },
     BoardDef { product_id: 0x10C5, name: "NANO 68", rows: 5, cols: 15, layers: 4, bootloader_id: 0x206A, verified: true },
     BoardDef { product_id: 0x10D7, name: "MAD 68 Pro", rows: 5, cols: 15, layers: 4, bootloader_id: 0x2076, verified: true },

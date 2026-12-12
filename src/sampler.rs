@@ -99,6 +99,7 @@ pub fn write_onboard(name: &str) -> OnboardState {
     state
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct KeyTelemetry {
     pub i: usize,
@@ -123,6 +124,7 @@ pub struct FocusSample {
     pub trace: Vec<f32>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub keys: Vec<KeyTelemetry>,
@@ -156,12 +158,14 @@ impl Default for Snapshot {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct KeyCell {
     pub kc: u16,
     pub name: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct Capabilities {
     pub light: bool,
@@ -174,6 +178,7 @@ pub struct Capabilities {
     pub key_colors: bool,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct FullConfig {
     pub actuation: Vec<f32>,
@@ -208,6 +213,7 @@ pub struct FullConfig {
     pub capabilities: Capabilities,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct DeviceIdentity {
     pub present: bool,
@@ -424,6 +430,7 @@ pub fn read_full_config(kb: &mut Mad68) -> Result<FullConfig, String> {
     })
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct KeymapOverview {
     pub same: Vec<String>,
@@ -750,9 +757,11 @@ pub fn build_and_save_diagnostic_report(
 /// A queued device operation. It is always called exactly once: with the open
 /// keyboard, or with the reason there is none, so no caller is left waiting.
 type JobFn = Box<dyn FnOnce(Result<&mut Mad68, String>) + Send>;
+type RepaintCb = Arc<dyn Fn() + Send + Sync>;
 
 enum JobMsg {
     Run(JobFn),
+    WakePreview,
     Stop,
 }
 
@@ -768,10 +777,11 @@ pub struct Sampler {
     active_profile: Arc<Mutex<Option<String>>>,
     reset_flag: Arc<AtomicBool>,
     keymap_dirty: Arc<AtomicBool>,
+    latest_preview: Mutex<Option<JobFn>>,
     job_tx: mpsc::SyncSender<JobMsg>,
     job_rx: Mutex<Option<mpsc::Receiver<JobMsg>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
-    repaint_cb: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+    repaint_cb: Arc<Mutex<Option<RepaintCb>>>,
     window: AtomicIsize,
     live_view: AtomicBool,
 }
@@ -794,6 +804,7 @@ impl Sampler {
             active_profile: Arc::new(Mutex::new(None)),
             reset_flag: Arc::new(AtomicBool::new(false)),
             keymap_dirty: Arc::new(AtomicBool::new(false)),
+            latest_preview: Mutex::new(None),
             job_tx,
             job_rx: Mutex::new(Some(job_rx)),
             worker: Mutex::new(None),
@@ -858,6 +869,7 @@ impl Sampler {
         *self.active_profile.lock().unwrap_or_else(|e| e.into_inner()) = name;
     }
 
+    #[allow(dead_code)]
     pub fn reset_ranges(&self) {
         self.reset_flag.store(true, Ordering::Relaxed);
     }
@@ -907,6 +919,19 @@ impl Sampler {
         }
     }
 
+    /// Coalesced "latest-wins" async write for rapid UI slider drags (e.g. LED
+    /// calibration or brightness/speed previews). Supersedes any unexecuted preview.
+    pub fn submit_latest_preview<F>(&self, f: F)
+    where
+        F: FnOnce(&mut Mad68) -> Result<(), String> + Send + 'static,
+    {
+        let job: JobFn = Box::new(move |kb| {
+            let _ = kb.and_then(f);
+        });
+        *self.latest_preview.lock().unwrap_or_else(|e| e.into_inner()) = Some(job);
+        let _ = self.job_tx.try_send(JobMsg::WakePreview);
+    }
+
     fn drain_jobs(&self, rx: &mpsc::Receiver<JobMsg>, kb: &mut Mad68) {
         let mut ran = false;
         while let Ok(msg) = rx.try_recv() {
@@ -915,10 +940,22 @@ impl Sampler {
                     job(Ok(&mut *kb));
                     ran = true;
                 }
+                JobMsg::WakePreview => {}
                 JobMsg::Stop => {
                     self.stop.store(true, Ordering::Relaxed);
                     break;
                 }
+            }
+        }
+        if !self.stop.load(Ordering::Relaxed) {
+            if let Some(preview) = self
+                .latest_preview
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                preview(Ok(&mut *kb));
+                ran = true;
             }
         }
         if ran {
@@ -935,6 +972,9 @@ impl Sampler {
                     self.drain_jobs(rx, kb);
                     self.notify_ui();
                 }
+                JobMsg::WakePreview => {
+                    self.drain_jobs(rx, kb);
+                }
                 JobMsg::Stop => {
                     self.stop.store(true, Ordering::Relaxed);
                 }
@@ -944,12 +984,22 @@ impl Sampler {
 
     fn fail_pending_jobs(&self, rx: &mpsc::Receiver<JobMsg>, reason: &str) {
         let mut ran = false;
+        if let Some(preview) = self
+            .latest_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            preview(Err(format!("device unavailable: {reason}")));
+            ran = true;
+        }
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 JobMsg::Run(job) => {
                     job(Err(format!("device unavailable: {reason}")));
                     ran = true;
                 }
+                JobMsg::WakePreview => {}
                 JobMsg::Stop => {
                     self.stop.store(true, Ordering::Relaxed);
                 }
@@ -1059,6 +1109,16 @@ impl Sampler {
                         Ok(JobMsg::Run(job)) => {
                             job(Err(format!("device unavailable: {err}")));
                             self.notify_ui();
+                        }
+                        Ok(JobMsg::WakePreview) => {
+                            if let Some(preview) = self
+                                .latest_preview
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .take()
+                            {
+                                preview(Err(format!("device unavailable: {err}")));
+                            }
                         }
                         Ok(JobMsg::Stop) => {
                             self.stop.store(true, Ordering::Relaxed);

@@ -1,5 +1,7 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::keycodes::cap_legend;
 use crate::profile::Profile;
@@ -330,6 +332,25 @@ pub struct BoardDrawResult {
     pub clicked_key: Option<usize>,
 }
 
+type CachedLayoutEntry = ((usize, usize, Vec<bool>), Arc<(Vec<Vec<KeyPos>>, bool)>);
+
+thread_local! {
+    static LAYOUT_CACHE: RefCell<Option<CachedLayoutEntry>> = const { RefCell::new(None) };
+}
+
+fn cached_layout(rows: usize, cols: usize, populated: &[bool]) -> Arc<(Vec<Vec<KeyPos>>, bool)> {
+    LAYOUT_CACHE.with(|cell| {
+        if let Some((ref key, ref val)) = *cell.borrow() {
+            if key.0 == rows && key.1 == cols && key.2.as_slice() == populated {
+                return Arc::clone(val);
+            }
+        }
+        let built = Arc::new(build_layout(rows, cols, populated));
+        *cell.borrow_mut() = Some(((rows, cols, populated.to_vec()), Arc::clone(&built)));
+        built
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_board(
     ui: &mut egui::Ui,
@@ -345,9 +366,9 @@ pub fn draw_board(
     let cols = config.map(|c| c.cols).unwrap_or(15);
     let rows_cnt = config.map(|c| c.rows).unwrap_or(5);
     let pop = config.map(|c| c.populated.as_slice()).unwrap_or(&[]);
-    let (layout, _) = build_layout(rows_cnt, cols, pop);
+    let cached = cached_layout(rows_cnt, cols, pop);
     draw_board_with_layout(
-        ui, mode, &layout, cols, config, profile, snapshot, sel, layer, dimmed, unit_px,
+        ui, mode, &cached.0, cols, config, profile, snapshot, sel, layer, dimmed, unit_px,
     )
 }
 
@@ -643,13 +664,14 @@ pub fn draw_board_with_selbar(
     let cols = config.map(|c| c.cols).unwrap_or(15);
     let rows = config.map(|c| c.rows).unwrap_or(5);
     let pop = config.map(|c| c.populated.as_slice()).unwrap_or(&[]);
-    let (layout, _) = build_layout(rows, cols, pop);
+    let cached = cached_layout(rows, cols, pop);
+    let layout = &cached.0;
     let avail = ui.available_width();
     let unit_px = ((avail - 165.0) / 16.8).clamp(24.0, 54.0);
 
     ui.horizontal_top(|ui| {
         let res = draw_board_with_layout(
-            ui, mode, &layout, cols, config, profile, snapshot, sel, layer, dimmed, unit_px,
+            ui, mode, layout, cols, config, profile, snapshot, sel, layer, dimmed, unit_px,
         );
         if let Some(k) = res.clicked_key {
             let mods = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl);
@@ -670,10 +692,10 @@ pub fn draw_board_with_selbar(
         ui.add_space(6.0);
         match draw_sel_bar(ui) {
             SelAction::SelectAll => {
-                *sel = populated_indices(&layout, cols, pop);
+                *sel = populated_indices(layout, cols, pop);
             }
             SelAction::SelectInvert => {
-                let all = populated_indices(&layout, cols, pop);
+                let all = populated_indices(layout, cols, pop);
                 let next: BTreeSet<usize> = all.difference(sel).copied().collect();
                 *sel = next;
             }

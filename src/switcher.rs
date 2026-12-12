@@ -18,6 +18,7 @@ pub struct ForegroundApp {
     pub title: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct RunningProcess {
     pub exe: String,
@@ -435,6 +436,7 @@ impl Switcher {
         }
     }
 
+    #[allow(dead_code)]
     pub fn available_profiles(&self) -> Vec<String> {
         available_profiles(&self.profile_dir)
     }

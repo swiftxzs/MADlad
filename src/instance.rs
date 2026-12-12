@@ -12,7 +12,9 @@ mod imp {
     use windows_sys::Win32::System::Threading::{
         CreateEventW, SetEvent, WaitForSingleObject, INFINITE,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, ASFW_ANY,
+    };
 
     pub struct Instance(HANDLE);
 
@@ -43,8 +45,14 @@ mod imp {
             }
             if GetLastError() == ERROR_ALREADY_EXISTS {
                 if show {
-                    // Only the process the user just started may hand over focus.
-                    AllowSetForegroundWindow(ASFW_ANY);
+                    // Prefer scoping foreground permission to the running openmad-rs PID.
+                    let title: Vec<u16> = "openmad-rs\0".encode_utf16().collect();
+                    let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+                    let mut pid = 0u32;
+                    if !hwnd.is_null() {
+                        GetWindowThreadProcessId(hwnd, &mut pid);
+                    }
+                    AllowSetForegroundWindow(if pid != 0 { pid } else { ASFW_ANY });
                     SetEvent(event);
                 }
                 CloseHandle(event);
