@@ -144,7 +144,7 @@ pub fn draw_home(ui: &mut egui::Ui, identity: &DeviceIdentity) -> HomeAction {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!(
-                        "openmad-rs {} · Local driver · Not affiliated with the manufacturer",
+                        "MADlad {} · Local driver · Not affiliated with the manufacturer",
                         crate::version::app_identity().version
                     ))
                     .color(INK_3)

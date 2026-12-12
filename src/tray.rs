@@ -110,7 +110,7 @@ impl TrayController {
         let menu = Menu::new();
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("openmad-rs")
+            .with_tooltip("MADlad")
             .with_icon(active_icon.clone())
             .build()
             .map_err(|e| format!("tray init failed: {e}"))?;
@@ -216,7 +216,7 @@ impl TrayController {
         let _ = self.tray.set_icon(Some(icon.clone()));
 
         let mut parts = vec![format!(
-            "openmad-rs - {}",
+            "MADlad - {}",
             status.active_profile.as_deref().unwrap_or("?")
         )];
         if !fg_exe.is_empty() {

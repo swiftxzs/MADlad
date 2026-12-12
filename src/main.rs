@@ -37,7 +37,7 @@ use crate::tray::{TrayAction, TrayController};
 use crate::ui::app::{load_window_icon, OpenMadApp};
 
 #[derive(Parser, Debug)]
-#[command(name = "openmad-rs", about = "Native Rust + egui driver for Madlions HE keyboards")]
+#[command(name = "MADlad", about = "Native Rust + egui driver for Madlions HE keyboards")]
 struct Cli {
     /// Start hidden in the system tray
     #[arg(long)]
@@ -221,7 +221,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1320.0, 840.0])
         .with_min_inner_size([1080.0, 680.0])
-        .with_title("openmad-rs");
+        .with_title("MADlad");
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(Arc::new(icon));
     }
@@ -240,7 +240,7 @@ fn main() -> eframe::Result<()> {
     let switcher_end = Arc::clone(&switcher);
 
     let result = eframe::run_native(
-        "openmad-rs",
+        "MADlad",
         native_options,
         Box::new(move |cc| {
             let hwnd = tray::window_handle(cc);

@@ -683,7 +683,7 @@ pub fn build_and_save_diagnostic_report(
 
     std::fs::create_dir_all(reports_dir).map_err(|e| e.to_string())?;
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let dest = reports_dir.join(format!("openmad-rs-report-{pid_str}-{stamp}.json"));
+    let dest = reports_dir.join(format!("MADlad-report-{pid_str}-{stamp}.json"));
     let pretty_json = serde_json::to_string_pretty(&report_json).map_err(|e| e.to_string())?;
     std::fs::write(&dest, &pretty_json).map_err(|e| e.to_string())?;
 
@@ -714,7 +714,7 @@ pub fn build_and_save_diagnostic_report(
          Protocol version: **{}** (driver built against {})\n\
          Readback lengths: actuation={}, rt={}, colours={}\n\
          Write test: {}\n\
-         openmad-rs {}\n\n\
+         MADlad {}\n\n\
          ---\n\n\
          Please attach the JSON file the app just saved (drag it into this box).\n\n\
          Anything odd on screen? Keys drawn in the wrong place, values that look wrong, panels that are empty:\n\n",

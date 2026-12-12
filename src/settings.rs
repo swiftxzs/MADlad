@@ -52,7 +52,7 @@ mod win_reg {
     };
 
     const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    const RUN_KEY_NAME: &str = "openmad-rs";
+    const RUN_KEY_NAME: &str = "MADlad";
 
     fn to_wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(Some(0)).collect()

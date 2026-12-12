@@ -4,20 +4,20 @@
   Never change UpgradeCode: it is how a newer MSI replaces an older install.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="openmad-rs"
-           Manufacturer="openmad-rs"
+  <Package Name="MADlad"
+           Manufacturer="swiftxzs"
            Version="$(var.Version)"
            UpgradeCode="7d0f3b52-9a1e-4c68-8f4d-2b6a1c5e9d37"
            Scope="perUser">
 
     <SummaryInformation Description="Configurator for Madlions HE keyboards" />
-    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of openmad-rs is already installed." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of MADlad is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <!-- Close any running tray instance before upgrade/uninstall so openmad-rs.exe is not locked. -->
+    <!-- Close any running tray instance before upgrade/uninstall so MADlad.exe is not locked. -->
     <CustomAction Id="CloseRunningApp"
                   Directory="INSTALLFOLDER"
-                  ExeCommand="cmd.exe /c taskkill /IM openmad-rs.exe &gt;nul 2&gt;&amp;1 || exit /b 0"
+                  ExeCommand="cmd.exe /c taskkill /IM MADlad.exe &gt;nul 2&gt;&amp;1 || exit /b 0"
                   Execute="immediate"
                   Return="ignore" />
     <InstallExecuteSequence>
@@ -29,21 +29,21 @@
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="UserPrograms" Name="Programs">
-        <Directory Id="INSTALLFOLDER" Name="openmad-rs" />
+        <Directory Id="INSTALLFOLDER" Name="MADlad" />
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
-    <Feature Id="Main" Title="openmad-rs">
+    <Feature Id="Main" Title="MADlad">
       <Component Id="App" Directory="INSTALLFOLDER" Guid="b4a9c1e8-52d3-4f7a-9c0b-6e1d8a2f4b73">
-        <File Id="AppExe" Source="target\release\openmad-rs.exe" />
+        <File Id="AppExe" Source="target\release\MADlad.exe" />
         <File Id="Readme" Source="README.md" />
         <File Id="VersionIni" Source="version.ini" />
-        <RegistryValue Root="HKCU" Key="Software\openmad-rs" Name="InstallDir"
+        <RegistryValue Root="HKCU" Key="Software\MADlad" Name="InstallDir"
                        Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RemoveRegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
-                             Name="openmad-rs" />
-        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="openmad-rs"
+                             Name="MADlad" />
+        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="MADlad"
                   Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
         <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
         <RemoveFolder Id="RemoveUserPrograms" Directory="UserPrograms" On="uninstall" />

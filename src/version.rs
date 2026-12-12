@@ -15,11 +15,11 @@ pub struct AppIdentity {
 impl Default for AppIdentity {
     fn default() -> Self {
         Self {
-            name: "openmad-rs".to_string(),
+            name: "MADlad".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
-            repo: "Acciaw/OpenMAD".to_string(),
-            publisher: "Acciaw".to_string(),
-            url: "https://github.com/Acciaw/OpenMAD".to_string(),
+            repo: "swiftxzs/MADlad".to_string(),
+            publisher: "swiftxzs".to_string(),
+            url: "https://github.com/swiftxzs/MADlad".to_string(),
         }
     }
 }

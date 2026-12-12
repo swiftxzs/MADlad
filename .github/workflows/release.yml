@@ -32,8 +32,8 @@ jobs:
           powershell -ExecutionPolicy Bypass -File installer\build.ps1
           $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Copy-Item "dist\openmad-rs-$ver-x64.msi" release-assets\
-          Copy-Item "target\release\openmad-rs.exe" release-assets\
+          Copy-Item "dist\MADlad-$ver-x64.msi" release-assets\
+          Copy-Item "target\release\MADlad.exe" release-assets\
           Push-Location release-assets
           Get-FileHash -Algorithm SHA256 * | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content -Encoding ascii SHA256SUMS.txt
           Pop-Location

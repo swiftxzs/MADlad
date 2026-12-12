@@ -31,7 +31,7 @@ mod imp {
             .to_lowercase();
         let digest = Sha256::digest(normalized.as_bytes());
         let hash_hex = hex::encode(&digest[..8]);
-        let name: Vec<u16> = format!("Local\\openmad-rs-{hash_hex}\0")
+        let name: Vec<u16> = format!("Local\\MADlad-{hash_hex}\0")
             .encode_utf16()
             .collect();
 
@@ -45,8 +45,8 @@ mod imp {
             }
             if GetLastError() == ERROR_ALREADY_EXISTS {
                 if show {
-                    // Prefer scoping foreground permission to the running openmad-rs PID.
-                    let title: Vec<u16> = "openmad-rs\0".encode_utf16().collect();
+                    // Prefer scoping foreground permission to the running MADlad PID.
+                    let title: Vec<u16> = "MADlad\0".encode_utf16().collect();
                     let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
                     let mut pid = 0u32;
                     if !hwnd.is_null() {

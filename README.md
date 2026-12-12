@@ -1,12 +1,12 @@
-# openmad-rs
+# MADlad
 
 Native Rust + `egui` local driver and configurator for Madlions Hall-effect (magnetic switch) keyboards on Windows. One native window, no browser, no local web server, no background telemetry, and no network access.
 
-![openmad-rs Performance tab](assets/screenshot.png)
+![MADlad Performance tab](assets/screenshot.png)
 
 > **Attribution:** Fork of [OpenMAD](https://github.com/acciaw/OpenMAD) by Acciaw, rewritten in Rust with a native desktop interface. Protocol definitions, HID packet layouts, and the JSON profile/backup formats originate from OpenMAD. This is an unofficial community project, not affiliated with or endorsed by Acciaw or Madlions.
 >
-> **Safety notice:** Back up your keyboard before making changes (`openmad-rs backup` or **Device → Take backup**). Use at your own risk.
+> **Safety notice:** Back up your keyboard before making changes (`MADlad backup` or **Device → Take backup**). Use at your own risk.
 
 ---
 
@@ -76,7 +76,7 @@ When no modal or text field has focus:
 ## CLI Reference
 
 ```powershell
-openmad-rs.exe [OPTIONS] [COMMAND]
+MADlad.exe [OPTIONS] [COMMAND]
 ```
 
 ### Options
@@ -86,10 +86,10 @@ openmad-rs.exe [OPTIONS] [COMMAND]
 - `--interval <SECONDS>` — Live telemetry sweep interval in seconds (default `0.03`, clamped to `0.005..=60.0`).
 
 ### Subcommands
-- `openmad-rs backup` — Capture a full read-only onboard backup JSON into `backups/`.
-- `openmad-rs restore <FILE> [--apply] [--force]` — Diff a backup JSON against the connected keyboard. Pass `--apply` to write changes; pass `--force` only if the device or backup lacks a USB serial number.
+- `MADlad backup` — Capture a full read-only onboard backup JSON into `backups/`.
+- `MADlad restore <FILE> [--apply] [--force]` — Diff a backup JSON against the connected keyboard. Pass `--apply` to write changes; pass `--force` only if the device or backup lacks a USB serial number.
 
-> Quit the original Python OpenMAD before running `openmad-rs` so two drivers do not send competing HID packets to the same keyboard.
+> Quit the original Python OpenMAD before running `MADlad` so two drivers do not send competing HID packets to the same keyboard.
 
 ---
 
@@ -140,14 +140,14 @@ cargo build --release
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
 ```
 
-Outputs `dist\openmad-rs-<version>-x64.msi`:
-- Per-user install into `%LOCALAPPDATA%\Programs\openmad-rs` (no admin rights required)
-- Bundles `openmad-rs.exe`, `README.md`, and `version.ini`
-- Creates a Start Menu shortcut, closes any running tray instance before upgrade/uninstall, and removes the `HKCU\...\Run\openmad-rs` startup entry on uninstall
+Outputs `dist\MADlad-<version>-x64.msi`:
+- Per-user install into `%LOCALAPPDATA%\Programs\MADlad` (no admin rights required)
+- Bundles `MADlad.exe`, `README.md`, and `version.ini`
+- Creates a Start Menu shortcut, closes any running tray instance before upgrade/uninstall, and removes the `HKCU\...\Run\MADlad` startup entry on uninstall
 - The MSI is unsigned
 
 ### Fonts
-Uses `Inter` and `JetBrains Mono` if installed on the system or placed in a `fonts\` folder next to `openmad-rs.exe` (`Inter-Regular.ttf`, `Inter-SemiBold.ttf`, `JetBrainsMono-Regular.ttf`), falling back to `Segoe UI` and `Consolas`.
+Uses `Inter` and `JetBrains Mono` if installed on the system or placed in a `fonts\` folder next to `MADlad.exe` (`Inter-Regular.ttf`, `Inter-SemiBold.ttf`, `JetBrainsMono-Regular.ttf`), falling back to `Segoe UI` and `Consolas`.
 
 ---
 
