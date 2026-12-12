@@ -1,6 +1,7 @@
 # Only the app itself belongs in this repository.
 /*
 !/.gitignore
+!/.gitattributes
 !/.cargo/
 !/.github/
 !/assets/
