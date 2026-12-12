@@ -152,10 +152,10 @@ pub fn draw_home(ui: &mut egui::Ui, identity: &DeviceIdentity) -> HomeAction {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add(egui::Button::new(RichText::new("Support").size(11.5).color(INK_2)).frame(false))
+                        .add(egui::Button::new(RichText::new("GitHub").size(11.5).color(INK_2)).frame(false))
                         .clicked()
                     {
-                        let _ = open::that("https://ko-fi.com/acciaw");
+                        let _ = open::that(&crate::version::app_identity().url);
                     }
                 });
             });

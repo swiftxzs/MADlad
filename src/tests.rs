@@ -32,7 +32,7 @@ fn without_rapid_trigger_only_the_actuation_point_counts() {
 
 #[test]
 fn per_key_overrides_survive_a_save_and_load() {
-    let dir = std::env::temp_dir().join(format!("openmad-rs-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("madlad-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("T.json");
 
@@ -470,7 +470,7 @@ fn emergency_backup_round_trips_and_rejects_corrupted_sha256() {
     let mock = MockKeyboard::new(spec.rows, spec.cols);
     let kb = Mad68::from_transport(Box::new(mock), OpenOptions::default(), spec);
 
-    let dir = std::env::temp_dir().join(format!("openmad-rs-bk-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("madlad-bk-test-{}", std::process::id()));
     let path = emergency_backup(&kb, &dir).unwrap();
     let raw = std::fs::read_to_string(&path).unwrap();
     let _ = std::fs::remove_dir_all(&dir);

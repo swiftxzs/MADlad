@@ -2,6 +2,9 @@
 
 Native Rust + `egui` local driver and configurator for Madlions Hall-effect (magnetic switch) keyboards on Windows. One native window, no browser, no local web server, no background telemetry, and no network access.
 
+- **Repository:** https://github.com/swiftxzs/MADlad
+- **Releases (EXE & MSI):** https://github.com/swiftxzs/MADlad/releases
+
 ![MADlad Performance tab](assets/screenshot.png)
 
 > **Attribution:** Fork of [OpenMAD](https://github.com/acciaw/OpenMAD) by Acciaw, rewritten in Rust with a native desktop interface. Protocol definitions, HID packet layouts, and the JSON profile/backup formats originate from OpenMAD. This is an unofficial community project, not affiliated with or endorsed by Acciaw or Madlions.

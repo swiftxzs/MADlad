@@ -12,5 +12,5 @@ $buildCode = $LASTEXITCODE
 $ErrorActionPreference = $prevEap
 if ($buildCode -ne 0) { throw 'cargo build failed' }
 
-wix build installer\openmad-rs.wxs -arch x64 -d "Version=$version" -pdbtype none -o "dist\MADlad-$version-x64.msi"
+wix build installer\MADlad.wxs -arch x64 -d "Version=$version" -pdbtype none -o "dist\MADlad-$version-x64.msi"
 if ($LASTEXITCODE -ne 0) { throw 'wix build failed' }
