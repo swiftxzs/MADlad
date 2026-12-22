@@ -160,6 +160,12 @@ Defined in [`src/devices.rs`](src/devices.rs) under USB VID `0x373B` (usage page
 
 ---
 
+## Contributing
+
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and checks.
+
+---
+
 ## License
 
 [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
