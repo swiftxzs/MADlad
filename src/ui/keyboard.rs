@@ -3,12 +3,12 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::keycodes::cap_legend;
+use crate::keycodes::{cap_legend, is_legacy_rgb, kc_title};
 use crate::profile::{fit_key_colors, Profile};
 use crate::sampler::{FullConfig, Snapshot};
 use crate::ui::theme::{
     ACCENT, BORDER, CYAN, DANGER, GOOD, INK, INK_3, KEYCAP, KEYCAP_BEVEL, NESTED_BG, PANEL_BG,
-    RADIUS_PANEL,
+    RADIUS_PANEL, WARN,
 };
 
 /// Travel of the switch, matching the sampler and the device's range.
@@ -722,6 +722,88 @@ mod tests {
     }
 }
 
+/// Maximum layout adjustments (shifted caps + inserted/removed keys) before
+/// `fit_layout` gives up and `build_layout` falls back to a plain matrix grid.
+pub const MAX_FIT_CHANGES: usize = 6;
+
+/// Bends a standard 60%/65% key layout table to match `mask` (populated matrix slots):
+/// - Shifts misplaced caps up to 2 columns within the same row.
+/// - Inserts 1u caps for extra populated slots (such as ISO `ISO \` beside LShift
+///   and `ISO #` beside Enter) by borrowing 1u from an adjacent `>= 2u` neighbor.
+///
+/// Returns `(fitted_rows, total_changes)`.
+pub fn fit_layout(table: &[&[KeyPos]], mask: &[bool], cols: usize) -> (Vec<Vec<KeyPos>>, usize) {
+    let has = |r: usize, c: usize| -> bool { mask.get(r * cols + c).copied().unwrap_or(false) };
+    let mut changes = 0usize;
+    let mut out = Vec::with_capacity(table.len());
+
+    for (r, src) in table.iter().enumerate() {
+        let drawn: BTreeSet<usize> = src.iter().map(|k| k.col).collect();
+        let mut missing: Vec<usize> = (0..cols)
+            .filter(|&c| has(r, c) && !drawn.contains(&c))
+            .collect();
+
+        let mut row: Vec<KeyPos> = Vec::with_capacity(src.len() + missing.len());
+        for &k in *src {
+            if has(r, k.col) {
+                row.push(k);
+                continue;
+            }
+            changes += 1;
+            let mut best: Option<usize> = None;
+            let mut best_dist = 3usize;
+            for (j, &c) in missing.iter().enumerate() {
+                let d = c.abs_diff(k.col);
+                if d < best_dist {
+                    best_dist = d;
+                    best = Some(j);
+                }
+            }
+            if let Some(j) = best {
+                let c = missing.remove(j);
+                row.push(KeyPos {
+                    row: r,
+                    col: c,
+                    width_u: k.width_u,
+                });
+            }
+        }
+
+        row.sort_by_key(|k| k.col);
+
+        for c in missing {
+            changes += 1;
+            let at = row.partition_point(|k| k.col < c);
+            let mut donor_idx: Option<usize> = None;
+            let mut donor_w = 0.0_f32;
+            if let Some(left) = at.checked_sub(1) {
+                if row[left].width_u >= 2.0 && row[left].width_u > donor_w {
+                    donor_w = row[left].width_u;
+                    donor_idx = Some(left);
+                }
+            }
+            if at < row.len() && row[at].width_u >= 2.0 && row[at].width_u > donor_w {
+                donor_idx = Some(at);
+            }
+            if let Some(idx) = donor_idx {
+                row[idx].width_u = ((row[idx].width_u - 1.0) * 100.0).round() / 100.0;
+            }
+            row.insert(
+                at,
+                KeyPos {
+                    row: r,
+                    col: c,
+                    width_u: 1.0,
+                },
+            );
+        }
+
+        out.push(row);
+    }
+
+    (out, changes)
+}
+
 pub fn build_layout(rows: usize, cols: usize, populated: &[bool]) -> (Vec<Vec<KeyPos>>, bool) {
     let table = match cols {
         15 => Some(LAYOUT_65),
@@ -729,17 +811,14 @@ pub fn build_layout(rows: usize, cols: usize, populated: &[bool]) -> (Vec<Vec<Ke
         _ => None,
     };
     if let Some(t) = table {
-        let fits = populated.is_empty()
-            || t.iter().flat_map(|row| row.iter()).all(|kp| {
-                populated
-                    .get(kp.row * cols + kp.col)
-                    .copied()
-                    .unwrap_or(false)
-            });
-        if fits {
+        if populated.is_empty() || populated.len() != rows * cols || !populated.iter().any(|&b| b) {
             return (t.iter().map(|r| r.to_vec()).collect(), false);
         }
-        // Fallback to grid if calibration mask disagrees
+        let (fitted, changes) = fit_layout(t, populated, cols);
+        if changes <= MAX_FIT_CHANGES {
+            return (fitted, false);
+        }
+        // Fallback to grid if populated mask differs too far from the base layout
         let grid = (0..rows)
             .map(|r| {
                 (0..cols)
@@ -994,6 +1073,13 @@ fn draw_board_with_layout(
                 clicked_key = Some(key_idx);
             }
 
+            let cell_kc = config
+                .and_then(|cfg| cfg.layers.get(layer))
+                .and_then(|rows| rows.get(kp.row))
+                .and_then(|row| row.get(kp.col))
+                .map(|cell| cell.kc);
+            let is_legacy = mode == BoardMode::Keys && cell_kc.is_some_and(is_legacy_rgb);
+
             // Cap: bevelled shoulder with a flat top
             let face = cap_rect.shrink(2.0);
             painter.rect_filled(
@@ -1004,7 +1090,13 @@ fn draw_board_with_layout(
             painter.rect_filled(
                 face,
                 cap_round,
-                if resp.hovered() { KEYCAP_BEVEL } else { KEYCAP },
+                if is_legacy {
+                    Color32::from_rgba_unmultiplied(251, 146, 60, 42)
+                } else if resp.hovered() {
+                    KEYCAP_BEVEL
+                } else {
+                    KEYCAP
+                },
             );
 
             // Live travel: fills downwards like the switch, cyan until the
@@ -1047,6 +1139,13 @@ fn draw_board_with_layout(
                     Stroke::new(2.0_f32, ACCENT),
                     egui::StrokeKind::Inside,
                 );
+            } else if is_legacy {
+                painter.rect_stroke(
+                    cap_rect,
+                    cap_round,
+                    Stroke::new(1.5_f32, WARN),
+                    egui::StrokeKind::Inside,
+                );
             }
 
             let clipped = painter.with_clip_rect(face.intersect(painter.clip_rect()));
@@ -1057,7 +1156,13 @@ fn draw_board_with_layout(
                 Align2::LEFT_TOP,
                 key_label_for(config, layer, kp.row, kp.col, cols),
                 legend_font.clone(),
-                if dimmed { INK_3 } else { INK },
+                if is_legacy {
+                    WARN
+                } else if dimmed {
+                    INK_3
+                } else {
+                    INK
+                },
             );
 
             match mode {
@@ -1165,7 +1270,18 @@ fn draw_board_with_layout(
                         egui::StrokeKind::Inside,
                     );
                 }
-                if resp.hovered() {
+            }
+            if resp.hovered() {
+                if mode == BoardMode::Keys {
+                    if let Some(kc) = cell_kc {
+                        resp.clone().on_hover_text(format!(
+                            "{}\nKeycode {kc:#06x} · r{} c{}",
+                            kc_title(kc),
+                            kp.row,
+                            kp.col
+                        ));
+                    }
+                } else if let Some(kt) = telemetry {
                     resp.clone().on_hover_text(format!(
                         "{} (r{} c{})\nADC: {} (rest {}, delta {:+})\nTravel: {:.2} mm ({})",
                         kt.name, kt.row, kt.col, kt.adc, kt.rest, kt.delta, kt.mm, kt.src

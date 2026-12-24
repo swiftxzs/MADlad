@@ -184,16 +184,20 @@ impl HidTransport for RealHidTransport {
     }
 }
 
+pub const FLASH_SETTLE: Duration = Duration::from_millis(200);
+
 pub struct Mad68 {
     writes: bool,
     dangerous: bool,
     timeout_ms: i32,
     allow_unverified: bool,
+    flash_settle: Duration,
     dev: Box<dyn HidTransport>,
     pub info: HidInterfaceInfo,
     pub spec: BoardSpec,
     protocol_version_cached: Option<u16>,
     populated_cache: Option<Vec<bool>>,
+    populated_known: bool,
 }
 
 impl Mad68 {
@@ -220,11 +224,13 @@ impl Mad68 {
             dangerous: opts.dangerous,
             timeout_ms: opts.timeout_ms,
             allow_unverified: opts.allow_unverified,
+            flash_settle: Duration::ZERO,
             dev,
             info,
             spec,
             protocol_version_cached: Some(KNOWN_PROTOCOL_VERSION),
             populated_cache: None,
+            populated_known: false,
         };
         if let Ok(v) = kb.protocol_version() {
             kb.protocol_version_cached = Some(v);
@@ -240,7 +246,7 @@ impl Mad68 {
             .map_err(|e| format!("could not open HID device: {e}"))?;
         let _ = dev.set_blocking_mode(true);
         let pid = iface.product_id;
-        let spec = devices::describe(pid);
+        let spec = devices::describe(pid, iface.product_string.as_deref());
         let allow_unverified = opts.allow_unverified || devices::is_unlocked(pid);
 
         let mut kb = Self {
@@ -248,11 +254,13 @@ impl Mad68 {
             dangerous: opts.dangerous,
             timeout_ms: opts.timeout_ms,
             allow_unverified,
+            flash_settle: FLASH_SETTLE,
             dev: Box::new(RealHidTransport(dev)),
             info: iface,
             spec,
             protocol_version_cached: None,
             populated_cache: None,
+            populated_known: false,
         };
         kb.protocol_version_cached = kb.protocol_version().ok();
         Ok(kb)
@@ -837,11 +845,38 @@ impl Mad68 {
         Ok(out)
     }
 
+    fn flash_ops(
+        &self,
+        chunk_count: usize,
+        offset: usize,
+        keys: usize,
+    ) -> Result<Vec<FlashOp>, String> {
+        if offset != 0 || keys != self.total_keys() {
+            return Err(format!(
+                "a flash save must cover the whole table ({} keys from 0), not {} from {}: the erase clears all of it",
+                self.total_keys(),
+                keys,
+                offset
+            ));
+        }
+        if chunk_count == 0 {
+            return Ok(Vec::new());
+        }
+        if chunk_count == 1 {
+            return Ok(vec![FlashOp::EraseAndWrite]);
+        }
+        let mut ops = Vec::with_capacity(chunk_count);
+        ops.push(FlashOp::Erase);
+        ops.resize(chunk_count - 1, FlashOp::Normal);
+        ops.push(FlashOp::Write);
+        Ok(ops)
+    }
+
     pub fn write_actuation_bulk(
         &self,
         values: &[f32],
         offset: usize,
-        flash_op: FlashOp,
+        persist: bool,
     ) -> Result<usize, String> {
         let end_key = offset
             .checked_add(values.len())
@@ -854,9 +889,15 @@ impl Mad68 {
                 self.total_keys()
             ));
         }
+        let chunk_count = values.len().div_ceil(MAX_ACTUATION_WRITE);
+        let ops = if persist {
+            self.flash_ops(chunk_count, offset, values.len())?
+        } else {
+            vec![FlashOp::Normal; chunk_count]
+        };
         let mut packets = 0;
         let mut i = 0;
-        while i < values.len() {
+        for (chunk_idx, op) in ops.into_iter().enumerate() {
             let end = (i + MAX_ACTUATION_WRITE).min(values.len());
             let chunk = &values[i..end];
             let mut data = [0u8; MAX_ACTUATION_WRITE * 2];
@@ -867,12 +908,6 @@ impl Mad68 {
             }
             let off = u16::try_from(offset + i)
                 .map_err(|_| "actuation bulk write offset overflow".to_string())?;
-            // Only trigger flash erase/write on the final chunk to avoid N flash cycles per commit.
-            let op = if end == values.len() {
-                flash_op
-            } else {
-                FlashOp::Normal
-            };
             self.bulk_write(
                 Vendor::BufferTogTh,
                 off,
@@ -880,6 +915,12 @@ impl Mad68 {
                 &data[..chunk.len() * 2],
                 op,
             )?;
+            if persist
+                && !self.flash_settle.is_zero()
+                && (chunk_idx == 0 || chunk_idx + 1 == chunk_count)
+            {
+                std::thread::sleep(self.flash_settle);
+            }
             packets += 1;
             i = end;
         }
@@ -890,7 +931,7 @@ impl Mad68 {
         &self,
         specs: &[RapidTrigger],
         offset: usize,
-        flash_op: FlashOp,
+        persist: bool,
     ) -> Result<usize, String> {
         let end_key = offset
             .checked_add(specs.len())
@@ -903,9 +944,15 @@ impl Mad68 {
                 self.total_keys()
             ));
         }
+        let chunk_count = specs.len().div_ceil(MAX_RT_WRITE);
+        let ops = if persist {
+            self.flash_ops(chunk_count, offset, specs.len())?
+        } else {
+            vec![FlashOp::Normal; chunk_count]
+        };
         let mut packets = 0;
         let mut i = 0;
-        while i < specs.len() {
+        for (chunk_idx, op) in ops.into_iter().enumerate() {
             let end = (i + MAX_RT_WRITE).min(specs.len());
             let chunk = &specs[i..end];
             let mut data = [0u8; MAX_RT_WRITE * 5];
@@ -921,11 +968,6 @@ impl Mad68 {
             }
             let off = u16::try_from(offset + i)
                 .map_err(|_| "rapid trigger bulk write offset overflow".to_string())?;
-            let op = if end == specs.len() {
-                flash_op
-            } else {
-                FlashOp::Normal
-            };
             self.bulk_write(
                 Vendor::BufferRt,
                 off,
@@ -933,6 +975,12 @@ impl Mad68 {
                 &data[..chunk.len() * 5],
                 op,
             )?;
+            if persist
+                && !self.flash_settle.is_zero()
+                && (chunk_idx == 0 || chunk_idx + 1 == chunk_count)
+            {
+                std::thread::sleep(self.flash_settle);
+            }
             packets += 1;
             i = end;
         }
@@ -1009,23 +1057,70 @@ impl Mad68 {
         Ok(out)
     }
 
+    pub fn calibration_mask(&self) -> Option<Vec<bool>> {
+        self.read_calibration_status()
+            .ok()
+            .map(|v| v.into_iter().map(|b| b != 0).collect())
+    }
+
+    pub fn keymap_mask(&self, keymap: Option<&[u8]>) -> Option<Vec<bool>> {
+        let owned;
+        let km = match keymap {
+            Some(buf) => buf,
+            None => {
+                owned = self.read_keymap().ok()?;
+                &owned
+            }
+        };
+        let total = self.total_keys();
+        let mut out = vec![false; total];
+        for layer in 0..self.spec.layers {
+            let base = layer * total * KEYCODE_SIZE;
+            for (i, slot) in out.iter_mut().enumerate() {
+                let off = base + i * KEYCODE_SIZE;
+                if off + 1 < km.len() && (km[off] != 0 || km[off + 1] != 0) {
+                    *slot = true;
+                }
+            }
+        }
+        Some(out)
+    }
+
+    pub fn populated_known(&self) -> bool {
+        self.populated_known
+    }
+
     pub fn populated_mask(&mut self) -> Vec<bool> {
         if let Some(ref mask) = self.populated_cache {
             return mask.clone();
         }
-        let mask: Vec<bool> = match self.read_calibration_status() {
-            Ok(v) => v.into_iter().map(|b| b != 0).collect(),
-            Err(_) => vec![true; self.total_keys()],
-        };
-        // Some firmware (the MAD68 HE, 0x1057) answers with all zeros. That is
-        // no information, not "no switches": taken literally it draws a grid
-        // and skips every key when diffing colours.
-        let mask = if mask.iter().any(|&b| b) {
-            mask
+        let total = self.total_keys();
+        let cal = self.calibration_mask();
+        let km = self.keymap_mask(None);
+        let mut merged = vec![false; total];
+        if let Some(ref c) = cal {
+            for (dst, &src) in merged.iter_mut().zip(c.iter()) {
+                *dst |= src;
+            }
+        }
+        if let Some(ref k) = km {
+            for (dst, &src) in merged.iter_mut().zip(k.iter()) {
+                *dst |= src;
+            }
+        }
+        // Some firmware answers with all zeros for calibration, or only calibrates
+        // pressed keys. Merging calibration + keymap handles partial calibration;
+        // if neither yields any populated slot, fall back to the board layout table.
+        let (mask, known) = if merged.iter().any(|&b| b) {
+            (merged, true)
         } else {
-            crate::ui::keyboard::layout_mask(self.spec.rows, self.spec.cols)
+            (
+                crate::ui::keyboard::layout_mask(self.spec.rows, self.spec.cols),
+                false,
+            )
         };
         self.populated_cache = Some(mask.clone());
+        self.populated_known = known;
         mask
     }
 
@@ -1411,12 +1506,12 @@ impl Mad68 {
         self.write_macro_steps(&macros, false)
     }
 
-    pub fn commit_to_flash(&self) -> Result<(), String> {
+    pub fn commit_to_flash(&self) -> Result<usize, String> {
         let actuation = self.read_actuation_bulk(0, None)?;
         let triggers = self.read_rapid_trigger_bulk(0, None)?;
-        self.write_actuation_bulk(&actuation, 0, FlashOp::EraseAndWrite)?;
-        self.write_rapid_trigger_bulk(&triggers, 0, FlashOp::EraseAndWrite)?;
-        Ok(())
+        let p1 = self.write_actuation_bulk(&actuation, 0, true)?;
+        let p2 = self.write_rapid_trigger_bulk(&triggers, 0, true)?;
+        Ok(p1 + p2)
     }
 
     pub fn iter_probe_reads(&self) -> Vec<(&'static str, Result<Vec<u8>, String>)> {

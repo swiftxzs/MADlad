@@ -20,6 +20,7 @@ pub enum TabAction {
     },
     ApplyProfileKeymap(String),
     CaptureProfileKeymap(String),
+    RepairLegacyRgb,
     PatchLight(LightInfo),
     ApplyKeyColors {
         keys: Vec<usize>,

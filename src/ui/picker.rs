@@ -1,15 +1,21 @@
 use egui::{Align2, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::features::MacroStep;
-use crate::keycodes::{RGB_KEYS, SYSTEM_KEYS};
+use crate::keycodes::{kc_title, EXPAND_KEYS, RGB_KEYS, SIDE_KEYS, SYSTEM_KEYS};
 use crate::ui::theme::{subpanel_frame, ACCENT, BORDER, INK_3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickCategory {
     KeyboardKey,
     System,
+    Expand,
     MacroKey,
     LightEffect,
+}
+
+fn is_nano_board(board_name: &str) -> bool {
+    let upper = board_name.to_ascii_uppercase();
+    upper.contains("NANO68") || upper.contains("NANO 68")
 }
 
 #[derive(Clone, Copy)]
@@ -139,7 +145,13 @@ const NAV_ROWS: &[&[PkCell]] = &[
     ],
 ];
 
-fn pk_button(ui: &mut egui::Ui, rect: Rect, lbl: &str, id_salt: (&str, usize, usize)) -> bool {
+fn pk_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    lbl: &str,
+    kc: u16,
+    id_salt: (&str, usize, usize),
+) -> bool {
     let resp = ui.interact(rect, ui.id().with(id_salt), Sense::click());
     let bg = if resp.hovered() {
         ACCENT
@@ -170,7 +182,11 @@ fn pk_button(ui: &mut egui::Ui, rect: Rect, lbl: &str, id_salt: (&str, usize, us
         FontId::proportional(10.5),
         fg,
     );
-    resp.clicked()
+    let clicked = resp.clicked();
+    if resp.hovered() {
+        resp.on_hover_text(kc_title(kc));
+    }
+    clicked
 }
 
 pub fn draw_100_picker(ui: &mut egui::Ui) -> Option<u16> {
@@ -202,7 +218,7 @@ pub fn draw_100_picker(ui: &mut egui::Ui) -> Option<u16> {
                         PkCell::Key(lbl, kc, w) => {
                             let r =
                                 Rect::from_min_size(Pos2::new(x, y), Vec2::new(w * u - gap, key_h));
-                            if pk_button(ui, r, lbl, ("pk_main", ri, ci)) {
+                            if pk_button(ui, r, lbl, kc, ("pk_main", ri, ci)) {
                                 picked = Some(kc);
                             }
                             x += w * u;
@@ -222,7 +238,7 @@ pub fn draw_100_picker(ui: &mut egui::Ui) -> Option<u16> {
                         PkCell::Key(lbl, kc, w) => {
                             let r =
                                 Rect::from_min_size(Pos2::new(x, y), Vec2::new(w * u - gap, key_h));
-                            if pk_button(ui, r, lbl, ("pk_nav", ri, ci)) {
+                            if pk_button(ui, r, lbl, kc, ("pk_nav", ri, ci)) {
                                 picked = Some(kc);
                             }
                             x += w * u;
@@ -259,7 +275,7 @@ pub fn draw_100_picker(ui: &mut egui::Ui) -> Option<u16> {
                 let rw = wu * u - gap;
                 let rh = hu * key_h + (hu - 1.0) * gap;
                 let rect = Rect::from_min_size(Pos2::new(rx, ry), Vec2::new(rw, rh));
-                if pk_button(ui, rect, lbl, ("pk_np", idx, 0)) {
+                if pk_button(ui, rect, lbl, kc, ("pk_np", idx, 0)) {
                     picked = Some(kc);
                 }
             }
@@ -274,11 +290,13 @@ pub fn draw_categorized_picker(
     category: &mut PickCategory,
     macros: &[Vec<MacroStep>],
     show_lighting: bool,
+    board_name: &str,
 ) -> Option<u16> {
     ui.horizontal_wrapped(|ui| {
         for (cat, title) in [
             (PickCategory::KeyboardKey, "Keyboard Key"),
             (PickCategory::System, "System"),
+            (PickCategory::Expand, "Expand"),
             (PickCategory::MacroKey, "Macro Key"),
             (PickCategory::LightEffect, "Light Effect"),
         ] {
@@ -306,6 +324,23 @@ pub fn draw_categorized_picker(
                             .clicked()
                         {
                             picked = Some(sk.keycode);
+                        }
+                    }
+                });
+            });
+            picked
+        }
+        PickCategory::Expand => {
+            let mut picked = None;
+            subpanel_frame().show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for ek in EXPAND_KEYS {
+                        if ui
+                            .add_sized([68.0, 40.0], egui::Button::new(ek.short))
+                            .on_hover_text(ek.title)
+                            .clicked()
+                        {
+                            picked = Some(ek.keycode);
                         }
                     }
                 });
@@ -345,11 +380,12 @@ pub fn draw_categorized_picker(
         }
         PickCategory::LightEffect => {
             let mut picked = None;
+            let show_side = is_nano_board(board_name);
             subpanel_frame().show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for rk in RGB_KEYS {
                         if ui
-                            .add_sized([62.0, 40.0], egui::Button::new(rk.short))
+                            .add_sized([64.0, 40.0], egui::Button::new(rk.short))
                             .on_hover_text(rk.title)
                             .clicked()
                         {
@@ -357,6 +393,28 @@ pub fn draw_categorized_picker(
                         }
                     }
                 });
+                if show_side {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Side lights (NANO68)")
+                            .color(INK_3)
+                            .size(12.0),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for sk in SIDE_KEYS {
+                            if ui
+                                .add_sized([64.0, 40.0], egui::Button::new(sk.short))
+                                .on_hover_text(sk.title)
+                                .clicked()
+                            {
+                                picked = Some(sk.keycode);
+                            }
+                        }
+                    });
+                }
             });
             picked
         }

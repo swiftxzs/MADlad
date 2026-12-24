@@ -239,7 +239,7 @@ pub fn device_identity() -> DeviceIdentity {
     match find_config_interface(None) {
         Ok(iface) => {
             let pid = iface.product_id;
-            let spec = devices::describe(pid);
+            let spec = devices::describe(pid, iface.product_string.as_deref());
             DeviceIdentity {
                 present: true,
                 bootloader: false,
@@ -548,7 +548,7 @@ pub fn run_write_probe(kb: &Mad68) -> WriteProbeResult {
     res.original_mm = Some((original * 1000.0).round() / 1000.0);
     res.wrote_mm = Some(target);
 
-    if let Err(e) = kb.write_actuation_bulk(&[target], 0, crate::protocol::FlashOp::Normal) {
+    if let Err(e) = kb.write_actuation_bulk(&[target], 0, false) {
         res.error = Some(e);
         res.match_ok = Some(false);
     } else {
@@ -570,7 +570,7 @@ pub fn run_write_probe(kb: &Mad68) -> WriteProbeResult {
     }
 
     // Always restore original
-    if let Err(e) = kb.write_actuation_bulk(&[original], 0, crate::protocol::FlashOp::Normal) {
+    if let Err(e) = kb.write_actuation_bulk(&[original], 0, false) {
         res.restored = Some(false);
         res.restore_error = Some(e);
     } else if let Ok(rb) = kb.read_actuation_bulk(0, Some(1)) {
@@ -614,11 +614,13 @@ pub fn build_and_save_diagnostic_report(
         .map(|v| v.len())
         .unwrap_or(0);
     let kc_len = kb.read_all_key_colors().map(|v| v.len()).unwrap_or(0);
-    let pop_mask: String = kb
-        .populated_mask()
-        .into_iter()
-        .map(|b| if b { '1' } else { '0' })
-        .collect();
+    let mask_to_str =
+        |m: Vec<bool>| -> String { m.into_iter().map(|b| if b { '1' } else { '0' }).collect() };
+    let raw_keymap = kb.read_keymap().ok();
+    let cal_mask = kb.calibration_mask().map(mask_to_str);
+    let km_mask = kb.keymap_mask(raw_keymap.as_deref()).map(mask_to_str);
+    let pop_mask = mask_to_str(kb.populated_mask());
+    let pop_known = kb.populated_known();
 
     let mut probes = BTreeMap::new();
     for (name, res) in kb.iter_probe_reads() {
@@ -690,6 +692,9 @@ pub fn build_and_save_diagnostic_report(
             "rapid_trigger_len": rt_len,
             "key_colors_len": kc_len,
             "populated_mask": pop_mask,
+            "populated_known": pop_known,
+            "calibration_mask": cal_mask,
+            "keymap_mask": km_mask,
         },
         "probes": probes,
         "write_probe": write_probe,
@@ -799,6 +804,8 @@ pub struct Sampler {
     repaint_cb: Arc<Mutex<Option<RepaintCb>>>,
     window: AtomicIsize,
     live_view: AtomicBool,
+    connected: AtomicBool,
+    connect_generation: AtomicU64,
 }
 
 impl Sampler {
@@ -827,7 +834,17 @@ impl Sampler {
             repaint_cb: Arc::new(Mutex::new(None)),
             window: AtomicIsize::new(0),
             live_view: AtomicBool::new(true),
+            connected: AtomicBool::new(false),
+            connect_generation: AtomicU64::new(0),
         }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+
+    pub fn connect_generation(&self) -> u64 {
+        self.connect_generation.load(Ordering::Relaxed)
     }
 
     pub fn set_repaint_callback<F: Fn() + Send + Sync + 'static>(&self, cb: F) {
@@ -1123,6 +1140,8 @@ impl Sampler {
                 ..Default::default()
             })
             .and_then(|mut kb| {
+                self.connected.store(true, Ordering::Relaxed);
+                self.connect_generation.fetch_add(1, Ordering::Relaxed);
                 if self
                     .active_profile
                     .lock()
@@ -1142,6 +1161,7 @@ impl Sampler {
 
             // Covers both "could not open" and "stopped answering mid-session".
             if let Err(err) = session {
+                self.connected.store(false, Ordering::Relaxed);
                 {
                     let mut snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     *snap = Arc::new(Snapshot {

@@ -268,12 +268,24 @@ pub enum SubField {
     SetBuffer = 0x04,
 }
 
+/// Flash operation byte in bulk actuation/RT write packets (`BULK_FLASH_OP_AT`).
+///
+/// Vendor flash-save sequence when persisting a whole table (`offset == 0`, `len == total_keys`):
+/// - Volatile RAM write (no flash wear): `Normal` on every chunk.
+/// - Single-chunk flash save: `EraseAndWrite` on the sole chunk.
+/// - Multi-chunk flash save (`N >= 2`): `Erase` on chunk 0, `Normal` on middle chunks,
+///   `Write` on the final chunk, with a settle pause (`FLASH_SETTLE`) after chunk 0 and
+///   after the final chunk.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlashOp {
+    /// Volatile RAM write, or middle packet of a multi-packet flash commit.
     Normal = 0x00,
+    /// Erase flash sector — first packet of a multi-packet flash commit.
     Erase = 0x01,
+    /// Commit buffered writes to flash — final packet of a multi-packet flash commit.
     Write = 0x02,
+    /// Erase and commit in a single packet (when the whole table fits in one chunk).
     EraseAndWrite = 0x03,
 }
 

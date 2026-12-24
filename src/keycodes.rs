@@ -48,7 +48,7 @@ pub fn basic_name(kc: u16) -> Option<&'static str> {
         0x2F => Some("["),
         0x30 => Some("]"),
         0x31 => Some("\\"),
-        0x32 => Some("#"),
+        0x32 => Some("ISO #"),
         0x33 => Some(";"),
         0x34 => Some("'"),
         0x35 => Some("`"),
@@ -82,22 +82,23 @@ pub fn basic_name(kc: u16) -> Option<&'static str> {
         0x51 => Some("Dn"),
         0x52 => Some("Up"),
         0x53 => Some("NumLk"),
-        0x54 => Some("KP/"),
-        0x55 => Some("KP*"),
-        0x56 => Some("KP-"),
-        0x57 => Some("KP+"),
-        0x58 => Some("KPEnt"),
-        0x59 => Some("KP1"),
-        0x5A => Some("KP2"),
-        0x5B => Some("KP3"),
-        0x5C => Some("KP4"),
-        0x5D => Some("KP5"),
-        0x5E => Some("KP6"),
-        0x5F => Some("KP7"),
-        0x60 => Some("KP8"),
-        0x61 => Some("KP9"),
-        0x62 => Some("KP0"),
-        0x63 => Some("KP."),
+        0x54 => Some("Num /"),
+        0x55 => Some("Num *"),
+        0x56 => Some("Num -"),
+        0x57 => Some("Num +"),
+        0x58 => Some("Num Enter"),
+        0x59 => Some("Num 1"),
+        0x5A => Some("Num 2"),
+        0x5B => Some("Num 3"),
+        0x5C => Some("Num 4"),
+        0x5D => Some("Num 5"),
+        0x5E => Some("Num 6"),
+        0x5F => Some("Num 7"),
+        0x60 => Some("Num 8"),
+        0x61 => Some("Num 9"),
+        0x62 => Some("Num 0"),
+        0x63 => Some("Num ."),
+        0x64 => Some("ISO \\"),
         0x65 => Some("App"),
         0x68 => Some("F13"),
         0x69 => Some("F14"),
@@ -111,6 +112,50 @@ pub fn basic_name(kc: u16) -> Option<&'static str> {
         0x71 => Some("F22"),
         0x72 => Some("F23"),
         0x73 => Some("F24"),
+        0xA5 => Some("Pwr"),
+        0xA6 => Some("Sleep"),
+        0xA7 => Some("Wake"),
+        0xA8 => Some("Mute"),
+        0xA9 => Some("Vol+"),
+        0xAA => Some("Vol-"),
+        0xAB => Some("Next"),
+        0xAC => Some("Prev"),
+        0xAD => Some("MStop"),
+        0xAE => Some("Play"),
+        0xAF => Some("Media"),
+        0xB0 => Some("Eject"),
+        0xB1 => Some("Mail"),
+        0xB2 => Some("Calc"),
+        0xB3 => Some("MyPC"),
+        0xB4 => Some("Find"),
+        0xB5 => Some("WHome"),
+        0xB6 => Some("WBack"),
+        0xB7 => Some("WFwd"),
+        0xB8 => Some("WStop"),
+        0xB9 => Some("WRefr"),
+        0xBA => Some("WFav"),
+        0xBB => Some("FF"),
+        0xBC => Some("Rew"),
+        0xBD => Some("Bri+"),
+        0xBE => Some("Bri-"),
+        0xC1 => Some("MCtl"),
+        0xC2 => Some("LPad"),
+        0xCD => Some("MsUp"),
+        0xCE => Some("MsDn"),
+        0xCF => Some("MsLt"),
+        0xD0 => Some("MsRt"),
+        0xD1 => Some("Btn1"),
+        0xD2 => Some("Btn2"),
+        0xD3 => Some("Btn3"),
+        0xD4 => Some("Btn4"),
+        0xD5 => Some("Btn5"),
+        0xD6 => Some("Btn6"),
+        0xD7 => Some("Btn7"),
+        0xD8 => Some("Btn8"),
+        0xD9 => Some("WhUp"),
+        0xDA => Some("WhDn"),
+        0xDB => Some("WhLt"),
+        0xDC => Some("WhRt"),
         0xE0 => Some("LCtl"),
         0xE1 => Some("LSft"),
         0xE2 => Some("LAlt"),
@@ -129,6 +174,20 @@ pub fn label(keycode: u16) -> String {
             return name.to_string();
         }
         return format!("{:#04x}", keycode);
+    }
+    if (0x7700..=0x770F).contains(&keycode) {
+        return format!("M{}", keycode - 0x7700 + 1);
+    }
+    if let Some((short, _)) = extra_rgb_info(keycode) {
+        return short.to_string();
+    }
+    if let Some(sk) = RGB_KEYS
+        .iter()
+        .chain(SIDE_KEYS.iter())
+        .chain(EXPAND_KEYS.iter())
+        .find(|x| x.keycode == keycode)
+    {
+        return sk.short.to_string();
     }
     let layer_ranges: &[(u16, &str)] = &[
         (0x5200, "TO"),
@@ -311,69 +370,279 @@ pub const SYSTEM_KEYS: &[SpecialKey] = &[
     },
 ];
 
+/// Corrected QMK RGB keycodes (`0x7820..=0x782A`).
+/// Older OpenMAD/MADlad builds emitted `0x7800..=0x780A` (single-color backlight),
+/// which these RGB boards ignore; see `LEGACY_RGB` and `fix_legacy_rgb`.
 pub const RGB_KEYS: &[SpecialKey] = &[
     SpecialKey {
         short: "RGB",
-        title: "Turn RGB Lighting On or Off",
-        keycode: 0x7800,
+        title: "RGB lighting on / off",
+        keycode: 0x7820,
     },
     SpecialKey {
-        short: "Mod+",
-        title: "Next RGB Mode",
-        keycode: 0x7801,
+        short: "Mode+",
+        title: "Next RGB mode",
+        keycode: 0x7821,
     },
     SpecialKey {
-        short: "Mod-",
-        title: "Previous RGB Mode",
-        keycode: 0x7802,
+        short: "Mode-",
+        title: "Previous RGB mode",
+        keycode: 0x7822,
     },
     SpecialKey {
         short: "Hue+",
-        title: "Increase Color Hue",
-        keycode: 0x7803,
+        title: "RGB hue +",
+        keycode: 0x7823,
     },
     SpecialKey {
         short: "Hue-",
-        title: "Decrease Hue",
-        keycode: 0x7804,
+        title: "RGB hue -",
+        keycode: 0x7824,
     },
     SpecialKey {
         short: "Bri+",
-        title: "Increase Brightness",
-        keycode: 0x7807,
+        title: "RGB brightness +",
+        keycode: 0x7827,
     },
     SpecialKey {
         short: "Bri-",
-        title: "Decrease Brightness",
-        keycode: 0x7808,
+        title: "RGB brightness -",
+        keycode: 0x7828,
     },
     SpecialKey {
         short: "Spd+",
-        title: "Increase RGB effect speed",
-        keycode: 0x7809,
+        title: "RGB effect speed +",
+        keycode: 0x7829,
     },
     SpecialKey {
         short: "Spd-",
-        title: "Decrease the RGB effect speed",
-        keycode: 0x780A,
+        title: "RGB effect speed -",
+        keycode: 0x782A,
     },
 ];
 
+/// Side-light keys offered on NANO68 boards under Light Effect.
+pub const SIDE_KEYS: &[SpecialKey] = &[
+    SpecialKey {
+        short: "Side+",
+        title: "Side light brightness +",
+        keycode: 0x7E1A,
+    },
+    SpecialKey {
+        short: "Side-",
+        title: "Side light brightness -",
+        keycode: 0x7E1B,
+    },
+    SpecialKey {
+        short: "SdSpd+",
+        title: "Side light speed +",
+        keycode: 0x7E1C,
+    },
+    SpecialKey {
+        short: "SdSpd-",
+        title: "Side light speed -",
+        keycode: 0x7E1D,
+    },
+    SpecialKey {
+        short: "SdMd+",
+        title: "Next side light mode",
+        keycode: 0x7E1E,
+    },
+    SpecialKey {
+        short: "SdMd-",
+        title: "Previous side light mode",
+        keycode: 0x7E1F,
+    },
+    SpecialKey {
+        short: "SdClr+",
+        title: "Next side light colour",
+        keycode: 0x7E20,
+    },
+    SpecialKey {
+        short: "SdClr-",
+        title: "Previous side light colour",
+        keycode: 0x7E21,
+    },
+];
+
+/// Expand tab keys: transparent, layer holds, mouse cursor/buttons/wheel,
+/// macOS system shortcuts, and controller firmware toggles.
+pub const EXPAND_KEYS: &[SpecialKey] = &[
+    SpecialKey {
+        short: "Trans",
+        title: "Transparent: use the key from the next lower layer",
+        keycode: 0x0001,
+    },
+    SpecialKey {
+        short: "Fn1",
+        title: "Win Fn: hold for the Fn1 layer",
+        keycode: 0x5221,
+    },
+    SpecialKey {
+        short: "Fn3",
+        title: "Mac Fn: hold for the Fn3 layer",
+        keycode: 0x5223,
+    },
+    SpecialKey {
+        short: "MsUp",
+        title: "Mouse up",
+        keycode: 0x00CD,
+    },
+    SpecialKey {
+        short: "MsDn",
+        title: "Mouse down",
+        keycode: 0x00CE,
+    },
+    SpecialKey {
+        short: "MsLt",
+        title: "Mouse left",
+        keycode: 0x00CF,
+    },
+    SpecialKey {
+        short: "MsRt",
+        title: "Mouse right",
+        keycode: 0x00D0,
+    },
+    SpecialKey {
+        short: "Btn1",
+        title: "Mouse button 1 (left)",
+        keycode: 0x00D1,
+    },
+    SpecialKey {
+        short: "Btn2",
+        title: "Mouse button 2 (right)",
+        keycode: 0x00D2,
+    },
+    SpecialKey {
+        short: "Btn3",
+        title: "Mouse button 3 (middle)",
+        keycode: 0x00D3,
+    },
+    SpecialKey {
+        short: "Btn4",
+        title: "Mouse button 4 (back)",
+        keycode: 0x00D4,
+    },
+    SpecialKey {
+        short: "Btn5",
+        title: "Mouse button 5 (forward)",
+        keycode: 0x00D5,
+    },
+    SpecialKey {
+        short: "WhUp",
+        title: "Mouse wheel up",
+        keycode: 0x00D9,
+    },
+    SpecialKey {
+        short: "WhDn",
+        title: "Mouse wheel down",
+        keycode: 0x00DA,
+    },
+    SpecialKey {
+        short: "WhLt",
+        title: "Mouse wheel left",
+        keycode: 0x00DB,
+    },
+    SpecialKey {
+        short: "WhRt",
+        title: "Mouse wheel right",
+        keycode: 0x00DC,
+    },
+    SpecialKey {
+        short: "MCtl",
+        title: "Mission Control (macOS)",
+        keycode: 0x00C1,
+    },
+    SpecialKey {
+        short: "LPad",
+        title: "Launchpad (macOS)",
+        keycode: 0x00C2,
+    },
+    SpecialKey {
+        short: "WASD",
+        title: "Swap WASD and the arrow keys",
+        keycode: 0x7E01,
+    },
+    SpecialKey {
+        short: "Win/Mac",
+        title: "Switch between Windows and Mac mode",
+        keycode: 0x7E02,
+    },
+    SpecialKey {
+        short: "WinLock",
+        title: "Lock the Windows key",
+        keycode: 0x7E03,
+    },
+    SpecialKey {
+        short: "6KRO",
+        title: "Switch between N-key and 6-key rollover",
+        keycode: 0x7E04,
+    },
+];
+
+/// Dead RGB keycodes emitted by older versions (0x7800..=0x780A -> 0x7820..=0x782A).
+pub const LEGACY_RGB: &[u16] = &[
+    0x7800, 0x7801, 0x7802, 0x7803, 0x7804, 0x7807, 0x7808, 0x7809, 0x780A,
+];
+
+pub fn is_legacy_rgb(kc: u16) -> bool {
+    LEGACY_RGB.contains(&kc)
+}
+
+/// Rewrites any `LEGACY_RGB` keycodes (`0x7800..=0x780A`) in a raw big-endian
+/// keymap buffer to their working `0x7820..=0x782A` equivalents (`kc + 0x20`).
+/// Returns the updated buffer and the byte offsets of every modified keycode.
+pub fn fix_legacy_rgb(keymap: &[u8]) -> (Vec<u8>, Vec<usize>) {
+    let mut out = keymap.to_vec();
+    let mut changed = Vec::new();
+    let mut off = 0usize;
+    while off + 1 < out.len() {
+        let kc = u16::from_be_bytes([out[off], out[off + 1]]);
+        if is_legacy_rgb(kc) {
+            let fixed = (kc + 0x20).to_be_bytes();
+            out[off] = fixed[0];
+            out[off + 1] = fixed[1];
+            changed.push(off);
+        }
+        off += 2;
+    }
+    (out, changed)
+}
+
+fn extra_rgb_info(kc: u16) -> Option<(&'static str, &'static str)> {
+    match kc {
+        0x7825 => Some(("Sat+", "RGB saturation +")),
+        0x7826 => Some(("Sat-", "RGB saturation -")),
+        _ => None,
+    }
+}
+
 pub fn kc_name(kc: u16) -> String {
+    if kc <= 0x01 {
+        return String::new();
+    }
+    if is_legacy_rgb(kc) {
+        return "!RGB".into();
+    }
     if (0x5220..=0x523F).contains(&kc) {
         return format!("Fn{}", kc - 0x5220);
     }
     if (0x7700..=0x770F).contains(&kc) {
         return format!("M{}", kc - 0x7700 + 1);
     }
-    if let Some(r) = RGB_KEYS.iter().find(|x| x.keycode == kc) {
-        return r.short.to_string();
+    if let Some((short, _)) = extra_rgb_info(kc) {
+        return short.to_string();
     }
-    if let Some(s) = SYSTEM_KEYS.iter().find(|x| x.keycode == kc) {
-        return s.short.to_string();
+    if let Some(sk) = RGB_KEYS
+        .iter()
+        .chain(SIDE_KEYS.iter())
+        .chain(EXPAND_KEYS.iter())
+        .chain(SYSTEM_KEYS.iter())
+        .find(|x| x.keycode == kc)
+    {
+        return sk.short.to_string();
     }
     match kc {
-        0x00 | 0x01 => String::new(),
         0x2A => "Back".into(),
         0x39 => "Caps".into(),
         0x46 => "PrtSc".into(),
@@ -400,6 +669,74 @@ pub fn kc_name(kc: u16) -> String {
     }
 }
 
+/// Longer descriptive label for hover tooltips on the Remap board.
+pub fn kc_title(kc: u16) -> String {
+    if kc == 0x0000 {
+        return "Unassigned (none)".into();
+    }
+    if kc == 0x0001 {
+        return "Transparent: uses the key from the next lower layer".into();
+    }
+    if is_legacy_rgb(kc) {
+        let fixed = kc + 0x20;
+        let target_desc = RGB_KEYS
+            .iter()
+            .find(|x| x.keycode == fixed)
+            .map(|x| x.title)
+            .unwrap_or("RGB control");
+        return format!(
+            "Dead legacy RGB key ({kc:#06x} -> {fixed:#06x}: {target_desc}). Click Repair RGB keys above the board."
+        );
+    }
+    if (0x5220..=0x523F).contains(&kc) {
+        return format!("Hold for the Fn{} layer", kc - 0x5220);
+    }
+    if (0x7700..=0x770F).contains(&kc) {
+        return format!("Macro M{}", kc - 0x7700 + 1);
+    }
+    if let Some((_, title)) = extra_rgb_info(kc) {
+        return title.to_string();
+    }
+    if let Some(sk) = RGB_KEYS
+        .iter()
+        .chain(SIDE_KEYS.iter())
+        .chain(EXPAND_KEYS.iter())
+        .chain(SYSTEM_KEYS.iter())
+        .find(|x| x.keycode == kc)
+    {
+        return sk.title.to_string();
+    }
+    match kc {
+        0x2A => "Backspace".into(),
+        0x32 => "ISO # / ~ (beside Enter)".into(),
+        0x39 => "Caps Lock".into(),
+        0x46 => "Print Screen".into(),
+        0x47 => "Scroll Lock".into(),
+        0x49 => "Insert".into(),
+        0x4B => "Page Up".into(),
+        0x4C => "Delete".into(),
+        0x4E => "Page Down".into(),
+        0x4F => "Right Arrow".into(),
+        0x50 => "Left Arrow".into(),
+        0x51 => "Down Arrow".into(),
+        0x52 => "Up Arrow".into(),
+        0x53 => "Num Lock".into(),
+        0x64 => "ISO \\ / | (beside Left Shift)".into(),
+        0x65 => "Menu / App".into(),
+        0xE0 => "Left Ctrl".into(),
+        0xE1 => "Left Shift".into(),
+        0xE2 => "Left Alt".into(),
+        0xE3 => "Left Win".into(),
+        0xE4 => "Right Ctrl".into(),
+        0xE5 => "Right Shift".into(),
+        0xE6 => "Right Alt".into(),
+        0xE7 => "Right Win".into(),
+        _ => basic_name(kc)
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("{kc:#06x}")),
+    }
+}
+
 pub fn cap_legend(kc: u16) -> String {
     dual_legend(kc)
         .map(|s| s.to_string())
@@ -417,10 +754,8 @@ pub fn parse_key(input: &str) -> Option<u16> {
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         return u16::from_str_radix(hex, 16).ok();
     }
-    if s.chars().all(|c| c.is_ascii_digit()) && s.len() > 1 {
-        return s.parse::<u16>().ok();
-    }
     let lower = s.to_ascii_lowercase();
+    // Single-character main keys first so "1" is the main 1 key (0x1E), not keycode 1 or keypad 1.
     if lower.len() == 1 {
         let ch = lower.chars().next()?;
         if ch.is_ascii_lowercase() {
@@ -434,6 +769,7 @@ pub fn parse_key(input: &str) -> Option<u16> {
         }
     }
     match lower.as_str() {
+        // Main keys take precedence over keypad keys.
         "enter" | "return" => Some(0x28),
         "esc" | "escape" => Some(0x29),
         "backspace" | "bspc" | "back space" => Some(0x2A),
@@ -444,6 +780,7 @@ pub fn parse_key(input: &str) -> Option<u16> {
         "[" => Some(0x2F),
         "]" => Some(0x30),
         "\\" => Some(0x31),
+        "iso #" | "iso#" | "#" => Some(0x32),
         ";" => Some(0x33),
         "'" => Some(0x34),
         "`" => Some(0x35),
@@ -476,6 +813,24 @@ pub fn parse_key(input: &str) -> Option<u16> {
         "left" | "arrowleft" => Some(0x50),
         "down" | "arrowdown" => Some(0x51),
         "up" | "arrowup" => Some(0x52),
+        "num lock" | "numlock" | "numlk" => Some(0x53),
+        "num /" | "kp/" => Some(0x54),
+        "num *" | "kp*" => Some(0x55),
+        "num -" | "kp-" => Some(0x56),
+        "num +" | "kp+" => Some(0x57),
+        "num enter" | "kpent" | "kp enter" => Some(0x58),
+        "num 1" | "kp1" => Some(0x59),
+        "num 2" | "kp2" => Some(0x5A),
+        "num 3" | "kp3" => Some(0x5B),
+        "num 4" | "kp4" => Some(0x5C),
+        "num 5" | "kp5" => Some(0x5D),
+        "num 6" | "kp6" => Some(0x5E),
+        "num 7" | "kp7" => Some(0x5F),
+        "num 8" | "kp8" => Some(0x60),
+        "num 9" | "kp9" => Some(0x61),
+        "num 0" | "kp0" => Some(0x62),
+        "num ." | "kp." => Some(0x63),
+        "iso \\" | "iso\\" => Some(0x64),
         "menu" | "app" => Some(0x65),
         "left ctrl" | "lctl" | "ctrl" | "control" => Some(0xE0),
         "left shift" | "lsft" | "shift" => Some(0xE1),

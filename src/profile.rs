@@ -7,8 +7,8 @@ use crate::features::{
     AdvancedKey, DeadBand, Dks, DksAction, KeyboardFeature, LightInfo, TapDance,
 };
 use crate::protocol::{
-    FlashOp, ANIMATED_EFFECTS, COLOUR_EFFECTS, DEFAULT_EFFECT_COLOUR, DEFAULT_EFFECT_SPEED,
-    KEYCODE_SIZE, MAX_ACTUATION_WRITE, MAX_BUFFER_CHUNK, MAX_RT_WRITE, TOTAL_KEYS,
+    ANIMATED_EFFECTS, COLOUR_EFFECTS, DEFAULT_EFFECT_COLOUR, DEFAULT_EFFECT_SPEED, KEYCODE_SIZE,
+    MAX_ACTUATION_WRITE, MAX_BUFFER_CHUNK, MAX_RT_WRITE, TOTAL_KEYS,
 };
 
 pub const ADVANCED_KEY_SLOTS: usize = 16;
@@ -768,6 +768,7 @@ impl Profile {
             rapid_trigger_changes: rt_changes,
             key_colors,
             light,
+            has_lighting: self.light.is_some() || self.key_colors.is_some(),
             advanced_keys,
             performance_patch,
             tap_dance,
@@ -787,6 +788,7 @@ pub struct ApplyPlan {
     pub rapid_trigger_changes: usize,
     pub key_colors: Option<Vec<[u8; 3]>>,
     pub light: Option<LightInfo>,
+    pub has_lighting: bool,
     pub advanced_keys: Vec<AdvancedKey>,
     pub performance_patch: Option<PerformanceSettings>,
     pub tap_dance: Vec<TapDance>,
@@ -794,6 +796,27 @@ pub struct ApplyPlan {
 }
 
 impl ApplyPlan {
+    /// Returns a copy containing only volatile RAM settings (actuation, rapid trigger,
+    /// and lighting) — dropping keymap, advanced keys, tap dance, DKS, and performance
+    /// flags which persist across power cycles on their own.
+    pub fn temporary_only(&self) -> ApplyPlan {
+        ApplyPlan {
+            profile_name: self.profile_name.clone(),
+            actuation: self.actuation.clone(),
+            rapid_trigger: self.rapid_trigger.clone(),
+            keymap: None,
+            actuation_changes: self.actuation_changes,
+            rapid_trigger_changes: self.rapid_trigger_changes,
+            key_colors: self.key_colors.clone(),
+            light: self.light.clone(),
+            has_lighting: self.has_lighting,
+            advanced_keys: Vec::new(),
+            performance_patch: None,
+            tap_dance: Vec::new(),
+            dks: Vec::new(),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.actuation.is_none()
             && self.rapid_trigger.is_none()
@@ -833,11 +856,6 @@ impl ApplyPlan {
     }
 
     pub fn execute(&self, kb: &Mad68, persist: bool) -> Result<usize, String> {
-        let flash_op = if persist {
-            FlashOp::EraseAndWrite
-        } else {
-            FlashOp::Normal
-        };
         let mut packets = 0;
 
         // Advanced keys MUST precede bulk actuation writes (writing an advanced key resets
@@ -882,11 +900,12 @@ impl ApplyPlan {
             packets += 4;
         }
 
+        // Always apply diffed actuation & rapid trigger with volatile writes first.
         if let Some(ref act) = self.actuation {
-            packets += kb.write_actuation_bulk(act, 0, flash_op)?;
+            packets += kb.write_actuation_bulk(act, 0, false)?;
         }
         if let Some(ref rt) = self.rapid_trigger {
-            packets += kb.write_rapid_trigger_bulk(rt, 0, flash_op)?;
+            packets += kb.write_rapid_trigger_bulk(rt, 0, false)?;
         }
         if let Some(ref km) = self.keymap {
             kb.write_keymap(km)?;
@@ -898,6 +917,16 @@ impl ApplyPlan {
         if let Some(ref li) = self.light {
             kb.write_light_info(li)?;
             packets += 1;
+        }
+
+        // On an explicit flash save, persist the full live actuation + rapid trigger
+        // tables and lighting — even sections that already matched in RAM.
+        if persist {
+            packets += kb.commit_to_flash()?;
+            if self.has_lighting || self.light.is_some() || self.key_colors.is_some() {
+                kb.save_lighting()?;
+                packets += 1;
+            }
         }
         Ok(packets)
     }

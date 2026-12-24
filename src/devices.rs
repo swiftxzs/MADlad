@@ -219,7 +219,7 @@ const BOARD_DEFS: &[BoardDef] = &[
     },
     BoardDef {
         product_id: 0x10A3,
-        name: "FIRE68",
+        name: "NANO68",
         rows: 5,
         cols: 15,
         layers: 4,
@@ -246,7 +246,7 @@ const BOARD_DEFS: &[BoardDef] = &[
     },
     BoardDef {
         product_id: 0x10A4,
-        name: "FIRE68 Ultra",
+        name: "NANO68 Pro",
         rows: 5,
         cols: 15,
         layers: 4,
@@ -567,7 +567,44 @@ pub fn lookup(product_id: u16) -> Option<BoardSpec> {
         })
 }
 
-pub fn describe(product_id: u16) -> BoardSpec {
+/// Infers matrix column count for an unlisted board from its USB product string.
+///
+/// Matches `"SMART"` -> 6, standalone `60` / `63` -> 14, standalone `65` / `68` -> 15,
+/// falling back to `default_board().cols` (15) when the name carries no size clue.
+pub fn guess_cols(product_string: Option<&str>) -> usize {
+    let Some(raw) = product_string else {
+        return default_board().cols;
+    };
+    let upper = raw.to_ascii_uppercase();
+    if upper.contains("SMART") {
+        return 6;
+    }
+    let bytes = upper.as_bytes();
+    let mut i = 0;
+    let mut saw_65_68 = false;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            match &upper[start..i] {
+                "60" | "63" => return 14,
+                "65" | "68" => saw_65_68 = true,
+                _ => {}
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if saw_65_68 {
+        15
+    } else {
+        default_board().cols
+    }
+}
+
+pub fn describe(product_id: u16, product_string: Option<&str>) -> BoardSpec {
     if let Some(spec) = lookup(product_id) {
         return spec;
     }
@@ -576,7 +613,7 @@ pub fn describe(product_id: u16) -> BoardSpec {
         product_id,
         name: format!("Unrecognised board ({:#06x})", product_id),
         rows: def.rows,
-        cols: def.cols,
+        cols: guess_cols(product_string),
         layers: def.layers,
         bootloader_id: 0,
         verified: false,

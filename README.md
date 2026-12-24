@@ -7,7 +7,7 @@ Native Rust + `egui` local driver and configurator for Madlions Hall-effect (mag
 
 ![MADlad Performance tab](assets/screenshot.png)
 
-> **Attribution:** Fork of [OpenMAD](https://github.com/acciaw/OpenMAD) by Acciaw, rewritten in Rust with a native desktop interface. Protocol definitions, HID packet layouts, and the JSON profile/backup formats originate from OpenMAD. This is an unofficial community project, not affiliated with or endorsed by Acciaw or Madlions.
+> **Attribution:** Fork of [OpenMAD](https://github.com/axiren/OpenMAD) by Axiren, rewritten in Rust with a native desktop interface. Protocol definitions, HID packet layouts, and the JSON profile/backup formats originate from OpenMAD. This is an unofficial community project, not affiliated with or endorsed by Axiren or Madlions.
 >
 > **Safety notice:** Back up your keyboard before making changes (`MADlad backup` or **Device → Take backup**). Use at your own risk.
 
@@ -23,8 +23,10 @@ Native Rust + `egui` local driver and configurator for Madlions Hall-effect (mag
 - **Controller flags**: Swap WASD/arrow keys, Mac Base mode, Windows key lock, 6-key rollover (6KRO) toggle, false-touch prevention (bottom-out optimization), RGB area flag, and numeric game mode.
 
 ### Multi-Layer Key Remapping
-- **4 layers**: `Win Base`, `Win Fn`, `Mac Base`, and `Mac Fn` (consistent across Remap and Advanced Keys).
-- **Categorized key picker**: Full 100% keyboard layout picker, System/media keys, Macro slots (`M1`–`M16`), and Light Effect keys (hidden automatically when RGB lighting is disabled).
+- **4 layers**: `Win Base`, `Win Fn`, `Mac Base`, and `Mac Fn` (consistent across Remap and Advanced Keys), with descriptive hover tooltips on every keycap and explicit ISO (`ISO #`, `ISO \`) and keypad (`Num 0`–`Num 9`, `Num Enter`, etc.) labels.
+- **Categorized key picker**: Full 100% keyboard layout picker, System/media keys, **Expand** tab (transparent, Win/Mac Fn layers, mouse movement/buttons/wheel, macOS Mission Control & Launchpad, and controller toggles like Swap WASD / WinLock / 6KRO), Macro slots (`M1`–`M16`), and Light Effect keys (`0x7820`–`0x782A`, plus NANO68 side-light controls, hidden automatically when RGB lighting is disabled).
+- **One-click legacy RGB repair**: Detects and flags dead `0x7800`–`0x780A` RGB keycodes written by older versions and repairs both the board and all saved profiles in one click.
+- **ISO & revision layout fitting**: Merges partial switch calibration with keymap slots (`populated_mask`) and adapts the 60%/65% board view to ISO keys (`ISO \`, `ISO #`) and minor PCB revisions (`fit_layout`) without falling back to a raw grid.
 - **Onboard keymap awareness**: Detects whether the active profile's saved keymap matches the keyboard, diffs mismatches key-by-key, and lets you explicitly **Apply to board** or **Capture from board**. Automatic profile switching never overwrites permanent keymap flash.
 
 ### Advanced Keys (Hall-Effect Bindings)
@@ -47,7 +49,8 @@ Native Rust + `egui` local driver and configurator for Madlions Hall-effect (mag
 ### Named Profiles & Automatic App Switching
 - **Profile management**: Create, rename (including case-only renames on Windows), duplicate, delete, export (single or all-profile bundle as `MADlad-profiles.json`), and import JSON profiles (with `safe_profile_name`-compliant duplicate naming). Imported profiles automatically strip app-trigger rules so they never hijack another profile's app binding.
 - **Automatic foreground switching**: Bind any profile to one or more executables (supports `*` and `?` wildcards, case-insensitive) and/or window title substrings, or designate a fallback **Default** profile.
-- **Flash-friendly switching**: Profile switches write to volatile controller RAM (`FlashOp::Normal`) by default, avoiding unnecessary flash wear. Use **Save to board** to explicitly commit a profile to flash (uses a single `EraseAndWrite` on the final chunk of each bulk transfer).
+- **Flash-friendly switching & vendor flash-save sequence**: Profile switches write to volatile controller RAM (`FlashOp::Normal`) by default, avoiding unnecessary flash wear. **Save to keyboard** commits the full live actuation, Rapid Trigger, and lighting state using the manufacturer's `Erase` → `Normal` → `Write` bulk sequence (with settle pauses), so Rapid Trigger and lighting always survive unplugging.
+- **Automatic reconnect & sleep/wake restore**: Watches USB presence and monotonic sleep gaps (`> 15 s`) — even when auto-switching is paused — and automatically restores the last applied volatile profile (actuation, Rapid Trigger, and lighting only; zero flash writes) after a replug or wake from sleep.
 - **Onboard state tracking**: Tracks which profile is currently committed to flash (`onboard.json`) and keeps `switcher.json` synchronized on profile rename or delete.
 
 ### Backup, Restore & Board Diagnostics
@@ -156,7 +159,7 @@ Uses `Inter` and `JetBrains Mono` if installed on the system or placed in a `fon
 
 ## Supported Keyboards
 
-Defined in [`src/devices.rs`](src/devices.rs) under USB VID `0x373B` (usage page `0xFF60`, usage `0x61`). Writing is allowed by default only on verified boards reporting protocol version `9`. Unverified or unlisted `0x373B` boards open read-only so you can run a diagnostic board report or explicitly unlock/lock them live under **Device** without restarting.
+Defined in [`src/devices.rs`](src/devices.rs) under USB VID `0x373B` (usage page `0xFF60`, usage `0x61`), including the corrected `NANO68` / `NANO68 Pro` models. Writing is allowed by default only on verified boards reporting protocol version `9`. Unverified or unlisted `0x373B` boards open read-only with matrix width inferred from their USB product string so you can run a diagnostic board report or explicitly unlock/lock them live under **Device** without restarting.
 
 ---
 

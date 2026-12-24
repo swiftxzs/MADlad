@@ -630,6 +630,76 @@ impl OpenMadApp {
                         },
                     );
                 }
+                TabAction::RepairLegacyRgb => {
+                    let pdir = self.profile_dir.clone();
+                    let sampler_ref = Arc::clone(&self.sampler);
+                    let tx = self.async_tx.clone();
+                    self.sampler.submit_async(
+                        move |kb| {
+                            let have = kb.read_keymap()?;
+                            let (fixed, offsets) = crate::keycodes::fix_legacy_rgb(&have);
+                            let rows = kb.matrix_rows();
+                            let cols = kb.matrix_cols();
+                            let keys_per_layer = rows * cols;
+                            for &off in &offsets {
+                                let slot = off / 2;
+                                let layer = slot / keys_per_layer;
+                                let rem = slot % keys_per_layer;
+                                let row = rem / cols;
+                                let col = rem % cols;
+                                let kc = u16::from_be_bytes([fixed[off], fixed[off + 1]]);
+                                kb.write_keycode(layer as u8, row as u8, col as u8, kc)?;
+                            }
+                            if !offsets.is_empty() {
+                                sampler_ref.refresh_keymap();
+                            }
+
+                            let mut repaired_profiles = Vec::new();
+                            for pname in available_profiles(&pdir) {
+                                let path = pdir.join(format!("{pname}.json"));
+                                let Ok(mut prof) = Profile::load(&path) else {
+                                    continue;
+                                };
+                                let Some(ref stored) = prof.keymap_hex else {
+                                    continue;
+                                };
+                                let Ok(bytes) = hex::decode(stored) else {
+                                    continue;
+                                };
+                                let (new_km, changed) = crate::keycodes::fix_legacy_rgb(&bytes);
+                                if !changed.is_empty() {
+                                    prof.keymap_hex = Some(hex::encode(&new_km));
+                                    if prof.save(&path).is_ok() {
+                                        repaired_profiles.push(pname);
+                                    }
+                                }
+                            }
+                            Ok((offsets.len(), repaired_profiles))
+                        },
+                        move |res| match res {
+                            Ok((keys_fixed, profs)) => {
+                                let msg = if profs.is_empty() {
+                                    format!(
+                                        "Repaired {keys_fixed} RGB key{} on the board",
+                                        if keys_fixed == 1 { "" } else { "s" }
+                                    )
+                                } else {
+                                    format!(
+                                        "Repaired {keys_fixed} RGB key{} on the board and {} profile{}",
+                                        if keys_fixed == 1 { "" } else { "s" },
+                                        profs.len(),
+                                        if profs.len() == 1 { "" } else { "s" }
+                                    )
+                                };
+                                let _ = tx.send(AsyncEvent::Toast(msg, false));
+                                let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::Toast(e, true));
+                            }
+                        },
+                    );
+                }
                 TabAction::PatchLight(li) => {
                     let msg = format!("Effect {} applied", li.effect);
                     self.save_and_apply_profile(
@@ -1321,11 +1391,7 @@ impl OpenMadApp {
                                 move |kb| {
                                     let plan = prof.plan(kb, true)?;
                                     let wrote_km = plan.keymap.is_some();
-                                    if plan.is_empty() {
-                                        kb.commit_to_flash()?;
-                                    } else {
-                                        plan.execute(kb, true)?;
-                                    }
+                                    plan.execute(kb, true)?;
                                     if wrote_km {
                                         samp.refresh_keymap();
                                     }
