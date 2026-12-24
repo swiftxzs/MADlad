@@ -4,9 +4,7 @@ use std::time::Instant;
 
 use crate::features::{DksAction, LightInfo, MacroStep};
 use crate::profile::{Profile, TriggerRule};
-use crate::sampler::{
-    DiagnosticReportBundle, FullConfig, KeymapOverview, OnboardState, Snapshot,
-};
+use crate::sampler::{DiagnosticReportBundle, FullConfig, KeymapOverview, OnboardState, Snapshot};
 use crate::switcher::RunningProcess;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

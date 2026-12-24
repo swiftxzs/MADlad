@@ -120,6 +120,6 @@ mod imp {
     }
 }
 
-pub use imp::{claim, is_running};
 #[cfg(all(test, windows))]
 pub(crate) use imp::event_name;
+pub use imp::{claim, is_running};

@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use crate::backup::{
-    apply_restore, emergency_backup, plan_restore, save_backup_to_dir,
-};
+use crate::backup::{apply_restore, emergency_backup, plan_restore, save_backup_to_dir};
 use crate::devices;
 use crate::features::{AdvancedKey, Dks, LightInfo, TapDance};
 use crate::paths::{
@@ -24,12 +22,12 @@ use crate::protocol::{
 };
 use crate::sampler::{
     build_and_save_diagnostic_report, device_identity, keymap_overview, read_full_config,
-    read_onboard, write_onboard, DeviceIdentity, FullConfig, KeymapOverview, OnboardState,
-    Sampler, Snapshot,
+    read_onboard, write_onboard, DeviceIdentity, FullConfig, KeymapOverview, OnboardState, Sampler,
+    Snapshot,
 };
 use crate::settings::{set_start_at_login, AppSettings};
 use crate::switcher::{
-    list_windowed_processes, reconcile_rules, sync_rule_for, switcher_references, Switcher,
+    list_windowed_processes, reconcile_rules, switcher_references, sync_rule_for, Switcher,
     SwitcherConfig,
 };
 use crate::tray::{self, TrayAction, TrayController, TrayService, WindowRequest};
@@ -304,7 +302,8 @@ impl OpenMadApp {
     pub(crate) fn open_profile(&mut self, name: &str, apply_to_device: bool) {
         let path = self.profile_dir.join(format!("{name}.json"));
         let Ok(prof) = Profile::load(&path) else {
-            self.toasts.push(format!("could not open profile '{name}'"), true);
+            self.toasts
+                .push(format!("could not open profile '{name}'"), true);
             return;
         };
         self.editing_name = Some(name.to_string());
@@ -365,7 +364,8 @@ impl OpenMadApp {
         mutator(&mut prof, total_keys);
 
         if let Err(e) = prof.save(&path) {
-            self.toasts.push(format!("Failed to save profile: {e}"), true);
+            self.toasts
+                .push(format!("Failed to save profile: {e}"), true);
             return;
         }
         sync_rule_for(&self.profile_dir, &switcher_config_path(), name, &prof);
@@ -438,8 +438,11 @@ impl OpenMadApp {
                     let cols = cfg.cols;
                     if !self.perf_draft.dirty && !self.perf_draft.switches_dirty {
                         if let Some(ref prof) = self.edit_doc {
-                            self.perf_draft
-                                .sync_from_profile(prof, self.sel.iter().next().copied(), cols);
+                            self.perf_draft.sync_from_profile(
+                                prof,
+                                self.sel.iter().next().copied(),
+                                cols,
+                            );
                         }
                     }
                     if !self.macro_draft.dirty && !cfg.macros.is_empty() {
@@ -454,7 +457,8 @@ impl OpenMadApp {
                 }
                 AsyncEvent::ConfigLoaded(Err(e)) => {
                     if self.screen == Screen::Hud {
-                        self.toasts.push(format!("Could not read the keyboard: {e}"), true);
+                        self.toasts
+                            .push(format!("Could not read the keyboard: {e}"), true);
                     }
                 }
                 AsyncEvent::KeymapOverview(Ok(ov)) => {
@@ -759,7 +763,8 @@ impl OpenMadApp {
                         },
                         move |res| match res {
                             Ok(()) => {
-                                let _ = tx.send(AsyncEvent::Toast("calibration finished".into(), false));
+                                let _ = tx
+                                    .send(AsyncEvent::Toast("calibration finished".into(), false));
                             }
                             Err(e) => {
                                 let _ = tx.send(AsyncEvent::Toast(e, true));
@@ -1045,7 +1050,9 @@ impl OpenMadApp {
                 self.cal_before_gain = gain;
                 match save_led_gain(&led_gain_path(), gain) {
                     Ok(()) => self.toasts.push("calibration saved", false),
-                    Err(e) => self.toasts.push(format!("failed to save calibration: {e}"), true),
+                    Err(e) => self
+                        .toasts
+                        .push(format!("failed to save calibration: {e}"), true),
                 }
             }
             ModalAction::CalReset => {
@@ -1094,7 +1101,9 @@ impl OpenMadApp {
                 self.modal = ModalState::None;
                 self.save_and_apply_profile(
                     move |prof, _| {
-                        let p = prof.performance.get_or_insert_with(PerformanceSettings::default);
+                        let p = prof
+                            .performance
+                            .get_or_insert_with(PerformanceSettings::default);
                         p.dead_band_top = Some(top_mm);
                         p.dead_band_bottom = Some(bottom_mm);
                     },
@@ -1176,7 +1185,8 @@ impl OpenMadApp {
                                                     }
                                                     if changed {
                                                         let _ = cfg.save(&cfg_path);
-                                                        self.switcher.reload_rules_preserve_enabled();
+                                                        self.switcher
+                                                            .reload_rules_preserve_enabled();
                                                     }
                                                 }
                                                 if self.onboard.profile.as_deref() == Some(&old) {
@@ -1185,8 +1195,9 @@ impl OpenMadApp {
                                                 if self.switcher.status().active_profile.as_deref()
                                                     == Some(&old)
                                                 {
-                                                    self.switcher
-                                                        .set_active_profile_hint(Some(new_name.clone()));
+                                                    self.switcher.set_active_profile_hint(Some(
+                                                        new_name.clone(),
+                                                    ));
                                                 }
                                                 if self.snapshot.active_profile.as_deref()
                                                     == Some(&old)
@@ -1493,7 +1504,8 @@ impl OpenMadApp {
         let raw = match std::fs::read_to_string(&path) {
             Ok(r) => r,
             Err(e) => {
-                self.toasts.push(format!("could not read backup: {e}"), true);
+                self.toasts
+                    .push(format!("could not read backup: {e}"), true);
                 return;
             }
         };
@@ -1710,15 +1722,17 @@ impl OpenMadApp {
             return;
         };
         let bundle_kind = val.get("kind").and_then(|k| k.as_str());
-        let docs: Vec<serde_json::Value> =
-            if matches!(bundle_kind, Some("madlad-profile-bundle" | "mad68-profile-bundle")) {
-                val.get("profiles")
-                    .and_then(|p| p.as_array())
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                vec![val]
-            };
+        let docs: Vec<serde_json::Value> = if matches!(
+            bundle_kind,
+            Some("madlad-profile-bundle" | "mad68-profile-bundle")
+        ) {
+            val.get("profiles")
+                .and_then(|p| p.as_array())
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            vec![val]
+        };
 
         let mut imported = Vec::new();
         let mut skipped = Vec::new();
@@ -1767,8 +1781,7 @@ impl eframe::App for OpenMadApp {
 
         // Closing the window quits, unless the user chose to keep running in the tray.
         if ctx.input(|i| i.viewport().close_requested()) {
-            let force_exit =
-                self.allow_exit || self.quit_requested.load(Ordering::Relaxed);
+            let force_exit = self.allow_exit || self.quit_requested.load(Ordering::Relaxed);
             if !force_exit && self.close_to_tray && self.has_tray {
                 self.window_visible = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1800,18 +1813,16 @@ impl eframe::App for OpenMadApp {
         }
 
         if self.screen == Screen::Home {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                match draw_home(ui, &self.identity) {
-                    HomeAction::OpenConfigurator => {
-                        self.screen = Screen::Hud;
-                        self.reload_config();
-                    }
-                    HomeAction::Rescan => {
-                        self.identity = device_identity();
-                        self.toasts.push("Re-scanned HID devices", false);
-                    }
-                    HomeAction::None => {}
+            egui::CentralPanel::default().show(ctx, |ui| match draw_home(ui, &self.identity) {
+                HomeAction::OpenConfigurator => {
+                    self.screen = Screen::Hud;
+                    self.reload_config();
                 }
+                HomeAction::Rescan => {
+                    self.identity = device_identity();
+                    self.toasts.push("Re-scanned HID devices", false);
+                }
+                HomeAction::None => {}
             });
         } else {
             self.draw_hud_shell(ctx);
@@ -2061,10 +2072,7 @@ impl OpenMadApp {
                         } else {
                             self.sel.iter().copied().collect()
                         };
-                        let keys = indices
-                            .into_iter()
-                            .map(|i| (i / cols, i % cols))
-                            .collect();
+                        let keys = indices.into_iter().map(|i| (i / cols, i % cols)).collect();
                         self.perf_draft.dirty = false;
                         tab_actions.push(TabAction::ApplyActuationAndRt {
                             keys,

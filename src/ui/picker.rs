@@ -20,50 +20,123 @@ enum PkCell {
 
 const MAIN_ROWS: &[&[PkCell]] = &[
     &[
-        PkCell::Key("Esc", 0x29, 1.0), PkCell::Gap(1.0),
-        PkCell::Key("F1", 0x3A, 1.0), PkCell::Key("F2", 0x3B, 1.0), PkCell::Key("F3", 0x3C, 1.0), PkCell::Key("F4", 0x3D, 1.0),
+        PkCell::Key("Esc", 0x29, 1.0),
+        PkCell::Gap(1.0),
+        PkCell::Key("F1", 0x3A, 1.0),
+        PkCell::Key("F2", 0x3B, 1.0),
+        PkCell::Key("F3", 0x3C, 1.0),
+        PkCell::Key("F4", 0x3D, 1.0),
         PkCell::Gap(0.5),
-        PkCell::Key("F5", 0x3E, 1.0), PkCell::Key("F6", 0x3F, 1.0), PkCell::Key("F7", 0x40, 1.0), PkCell::Key("F8", 0x41, 1.0),
+        PkCell::Key("F5", 0x3E, 1.0),
+        PkCell::Key("F6", 0x3F, 1.0),
+        PkCell::Key("F7", 0x40, 1.0),
+        PkCell::Key("F8", 0x41, 1.0),
         PkCell::Gap(0.5),
-        PkCell::Key("F9", 0x42, 1.0), PkCell::Key("F10", 0x43, 1.0), PkCell::Key("F11", 0x44, 1.0), PkCell::Key("F12", 0x45, 1.0),
+        PkCell::Key("F9", 0x42, 1.0),
+        PkCell::Key("F10", 0x43, 1.0),
+        PkCell::Key("F11", 0x44, 1.0),
+        PkCell::Key("F12", 0x45, 1.0),
     ],
     &[
-        PkCell::Key("`", 0x35, 1.0), PkCell::Key("1", 0x1E, 1.0), PkCell::Key("2", 0x1F, 1.0), PkCell::Key("3", 0x20, 1.0),
-        PkCell::Key("4", 0x21, 1.0), PkCell::Key("5", 0x22, 1.0), PkCell::Key("6", 0x23, 1.0), PkCell::Key("7", 0x24, 1.0),
-        PkCell::Key("8", 0x25, 1.0), PkCell::Key("9", 0x26, 1.0), PkCell::Key("0", 0x27, 1.0), PkCell::Key("-", 0x2D, 1.0),
-        PkCell::Key("=", 0x2E, 1.0), PkCell::Key("Backspace", 0x2A, 2.0),
+        PkCell::Key("`", 0x35, 1.0),
+        PkCell::Key("1", 0x1E, 1.0),
+        PkCell::Key("2", 0x1F, 1.0),
+        PkCell::Key("3", 0x20, 1.0),
+        PkCell::Key("4", 0x21, 1.0),
+        PkCell::Key("5", 0x22, 1.0),
+        PkCell::Key("6", 0x23, 1.0),
+        PkCell::Key("7", 0x24, 1.0),
+        PkCell::Key("8", 0x25, 1.0),
+        PkCell::Key("9", 0x26, 1.0),
+        PkCell::Key("0", 0x27, 1.0),
+        PkCell::Key("-", 0x2D, 1.0),
+        PkCell::Key("=", 0x2E, 1.0),
+        PkCell::Key("Backspace", 0x2A, 2.0),
     ],
     &[
-        PkCell::Key("Tab", 0x2B, 1.5), PkCell::Key("Q", 0x14, 1.0), PkCell::Key("W", 0x1A, 1.0), PkCell::Key("E", 0x08, 1.0),
-        PkCell::Key("R", 0x15, 1.0), PkCell::Key("T", 0x17, 1.0), PkCell::Key("Y", 0x1C, 1.0), PkCell::Key("U", 0x18, 1.0),
-        PkCell::Key("I", 0x0C, 1.0), PkCell::Key("O", 0x12, 1.0), PkCell::Key("P", 0x13, 1.0), PkCell::Key("[", 0x2F, 1.0),
-        PkCell::Key("]", 0x30, 1.0), PkCell::Key("\\", 0x31, 1.5),
+        PkCell::Key("Tab", 0x2B, 1.5),
+        PkCell::Key("Q", 0x14, 1.0),
+        PkCell::Key("W", 0x1A, 1.0),
+        PkCell::Key("E", 0x08, 1.0),
+        PkCell::Key("R", 0x15, 1.0),
+        PkCell::Key("T", 0x17, 1.0),
+        PkCell::Key("Y", 0x1C, 1.0),
+        PkCell::Key("U", 0x18, 1.0),
+        PkCell::Key("I", 0x0C, 1.0),
+        PkCell::Key("O", 0x12, 1.0),
+        PkCell::Key("P", 0x13, 1.0),
+        PkCell::Key("[", 0x2F, 1.0),
+        PkCell::Key("]", 0x30, 1.0),
+        PkCell::Key("\\", 0x31, 1.5),
     ],
     &[
-        PkCell::Key("Caps", 0x39, 1.75), PkCell::Key("A", 0x04, 1.0), PkCell::Key("S", 0x16, 1.0), PkCell::Key("D", 0x07, 1.0),
-        PkCell::Key("F", 0x09, 1.0), PkCell::Key("G", 0x0A, 1.0), PkCell::Key("H", 0x0B, 1.0), PkCell::Key("J", 0x0D, 1.0),
-        PkCell::Key("K", 0x0E, 1.0), PkCell::Key("L", 0x0F, 1.0), PkCell::Key(";", 0x33, 1.0), PkCell::Key("'", 0x34, 1.0),
+        PkCell::Key("Caps", 0x39, 1.75),
+        PkCell::Key("A", 0x04, 1.0),
+        PkCell::Key("S", 0x16, 1.0),
+        PkCell::Key("D", 0x07, 1.0),
+        PkCell::Key("F", 0x09, 1.0),
+        PkCell::Key("G", 0x0A, 1.0),
+        PkCell::Key("H", 0x0B, 1.0),
+        PkCell::Key("J", 0x0D, 1.0),
+        PkCell::Key("K", 0x0E, 1.0),
+        PkCell::Key("L", 0x0F, 1.0),
+        PkCell::Key(";", 0x33, 1.0),
+        PkCell::Key("'", 0x34, 1.0),
         PkCell::Key("Enter", 0x28, 2.25),
     ],
     &[
-        PkCell::Key("Shift", 0xE1, 2.25), PkCell::Key("Z", 0x1D, 1.0), PkCell::Key("X", 0x1B, 1.0), PkCell::Key("C", 0x06, 1.0),
-        PkCell::Key("V", 0x19, 1.0), PkCell::Key("B", 0x05, 1.0), PkCell::Key("N", 0x11, 1.0), PkCell::Key("M", 0x10, 1.0),
-        PkCell::Key(",", 0x36, 1.0), PkCell::Key(".", 0x37, 1.0), PkCell::Key("/", 0x38, 1.0), PkCell::Key("Shift", 0xE5, 2.75),
+        PkCell::Key("Shift", 0xE1, 2.25),
+        PkCell::Key("Z", 0x1D, 1.0),
+        PkCell::Key("X", 0x1B, 1.0),
+        PkCell::Key("C", 0x06, 1.0),
+        PkCell::Key("V", 0x19, 1.0),
+        PkCell::Key("B", 0x05, 1.0),
+        PkCell::Key("N", 0x11, 1.0),
+        PkCell::Key("M", 0x10, 1.0),
+        PkCell::Key(",", 0x36, 1.0),
+        PkCell::Key(".", 0x37, 1.0),
+        PkCell::Key("/", 0x38, 1.0),
+        PkCell::Key("Shift", 0xE5, 2.75),
     ],
     &[
-        PkCell::Key("CTRL", 0xE0, 1.25), PkCell::Key("WIN", 0xE3, 1.25), PkCell::Key("ALT", 0xE2, 1.25),
+        PkCell::Key("CTRL", 0xE0, 1.25),
+        PkCell::Key("WIN", 0xE3, 1.25),
+        PkCell::Key("ALT", 0xE2, 1.25),
         PkCell::Key("SPACE", 0x2C, 6.25),
-        PkCell::Key("ALT", 0xE6, 1.25), PkCell::Key("WIN", 0xE7, 1.25), PkCell::Key("MENU", 0x65, 1.25), PkCell::Key("CTRL", 0xE4, 1.25),
+        PkCell::Key("ALT", 0xE6, 1.25),
+        PkCell::Key("WIN", 0xE7, 1.25),
+        PkCell::Key("MENU", 0x65, 1.25),
+        PkCell::Key("CTRL", 0xE4, 1.25),
     ],
 ];
 
 const NAV_ROWS: &[&[PkCell]] = &[
-    &[PkCell::Key("PRTSC", 0x46, 1.0), PkCell::Key("SCRLK", 0x47, 1.0), PkCell::Key("PAUSE", 0x48, 1.0)],
-    &[PkCell::Key("INS", 0x49, 1.0), PkCell::Key("HOME", 0x4A, 1.0), PkCell::Key("PGUP", 0x4B, 1.0)],
-    &[PkCell::Key("DEL", 0x4C, 1.0), PkCell::Key("END", 0x4D, 1.0), PkCell::Key("PGDN", 0x4E, 1.0)],
+    &[
+        PkCell::Key("PRTSC", 0x46, 1.0),
+        PkCell::Key("SCRLK", 0x47, 1.0),
+        PkCell::Key("PAUSE", 0x48, 1.0),
+    ],
+    &[
+        PkCell::Key("INS", 0x49, 1.0),
+        PkCell::Key("HOME", 0x4A, 1.0),
+        PkCell::Key("PGUP", 0x4B, 1.0),
+    ],
+    &[
+        PkCell::Key("DEL", 0x4C, 1.0),
+        PkCell::Key("END", 0x4D, 1.0),
+        PkCell::Key("PGDN", 0x4E, 1.0),
+    ],
     &[],
-    &[PkCell::Gap(1.0), PkCell::Key("Up", 0x52, 1.0), PkCell::Gap(1.0)],
-    &[PkCell::Key("Left", 0x50, 1.0), PkCell::Key("Down", 0x51, 1.0), PkCell::Key("Right", 0x4F, 1.0)],
+    &[
+        PkCell::Gap(1.0),
+        PkCell::Key("Up", 0x52, 1.0),
+        PkCell::Gap(1.0),
+    ],
+    &[
+        PkCell::Key("Left", 0x50, 1.0),
+        PkCell::Key("Down", 0x51, 1.0),
+        PkCell::Key("Right", 0x4F, 1.0),
+    ],
 ];
 
 fn pk_button(ui: &mut egui::Ui, rect: Rect, lbl: &str, id_salt: (&str, usize, usize)) -> bool {
@@ -84,7 +157,12 @@ fn pk_button(ui: &mut egui::Ui, rect: Rect, lbl: &str, id_salt: (&str, usize, us
         Stroke::new(1.0_f32, BORDER)
     };
     ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
-    ui.painter().rect_stroke(rect, CornerRadius::same(5), border, egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(5),
+        border,
+        egui::StrokeKind::Inside,
+    );
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -122,7 +200,8 @@ pub fn draw_100_picker(ui: &mut egui::Ui) -> Option<u16> {
                     match *cell {
                         PkCell::Gap(w) => x += w * u,
                         PkCell::Key(lbl, kc, w) => {
-                            let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w * u - gap, key_h));
+                            let r =
+                                Rect::from_min_size(Pos2::new(x, y), Vec2::new(w * u - gap, key_h));
                             if pk_button(ui, r, lbl, ("pk_main", ri, ci)) {
                                 picked = Some(kc);
                             }
@@ -141,7 +220,8 @@ pub fn draw_100_picker(ui: &mut egui::Ui) -> Option<u16> {
                     match *cell {
                         PkCell::Gap(w) => x += w * u,
                         PkCell::Key(lbl, kc, w) => {
-                            let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w * u - gap, key_h));
+                            let r =
+                                Rect::from_min_size(Pos2::new(x, y), Vec2::new(w * u - gap, key_h));
                             if pk_button(ui, r, lbl, ("pk_nav", ri, ci)) {
                                 picked = Some(kc);
                             }
@@ -155,11 +235,23 @@ pub fn draw_100_picker(ui: &mut egui::Ui) -> Option<u16> {
             let np_x0 = nav_x0 + nav_w + block_gap;
             let np_y0 = full.min.y + row_step;
             let np_items: &[(&str, u16, usize, usize, f32, f32)] = &[
-                ("LOCK", 0x53, 0, 0, 1.0, 1.0), ("/", 0x54, 0, 1, 1.0, 1.0), ("*", 0x55, 0, 2, 1.0, 1.0), ("-", 0x56, 0, 3, 1.0, 1.0),
-                ("7", 0x5F, 1, 0, 1.0, 1.0), ("8", 0x60, 1, 1, 1.0, 1.0), ("9", 0x61, 1, 2, 1.0, 1.0), ("+", 0x57, 1, 3, 1.0, 2.0),
-                ("4", 0x5C, 2, 0, 1.0, 1.0), ("5", 0x5D, 2, 1, 1.0, 1.0), ("6", 0x5E, 2, 2, 1.0, 1.0),
-                ("1", 0x59, 3, 0, 1.0, 1.0), ("2", 0x5A, 3, 1, 1.0, 1.0), ("3", 0x5B, 3, 2, 1.0, 1.0), ("ENT", 0x58, 3, 3, 1.0, 2.0),
-                ("0", 0x62, 4, 0, 2.0, 1.0), (".", 0x63, 4, 2, 1.0, 1.0),
+                ("LOCK", 0x53, 0, 0, 1.0, 1.0),
+                ("/", 0x54, 0, 1, 1.0, 1.0),
+                ("*", 0x55, 0, 2, 1.0, 1.0),
+                ("-", 0x56, 0, 3, 1.0, 1.0),
+                ("7", 0x5F, 1, 0, 1.0, 1.0),
+                ("8", 0x60, 1, 1, 1.0, 1.0),
+                ("9", 0x61, 1, 2, 1.0, 1.0),
+                ("+", 0x57, 1, 3, 1.0, 2.0),
+                ("4", 0x5C, 2, 0, 1.0, 1.0),
+                ("5", 0x5D, 2, 1, 1.0, 1.0),
+                ("6", 0x5E, 2, 2, 1.0, 1.0),
+                ("1", 0x59, 3, 0, 1.0, 1.0),
+                ("2", 0x5A, 3, 1, 1.0, 1.0),
+                ("3", 0x5B, 3, 2, 1.0, 1.0),
+                ("ENT", 0x58, 3, 3, 1.0, 2.0),
+                ("0", 0x62, 4, 0, 2.0, 1.0),
+                (".", 0x63, 4, 2, 1.0, 1.0),
             ];
             for (idx, &(lbl, kc, r, c, wu, hu)) in np_items.iter().enumerate() {
                 let rx = np_x0 + c as f32 * u;

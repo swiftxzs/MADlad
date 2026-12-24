@@ -108,15 +108,24 @@ fn auto_switch_picks_the_rule_then_the_default() {
         title: String::new(),
     };
     assert_eq!(cfg.resolve(Some(&app("CS2.exe"))).as_deref(), Some("FPS"));
-    assert_eq!(cfg.resolve(Some(&app("notepad.exe"))).as_deref(), Some("Typing"));
+    assert_eq!(
+        cfg.resolve(Some(&app("notepad.exe"))).as_deref(),
+        Some("Typing")
+    );
     assert_eq!(cfg.resolve(None).as_deref(), Some("Typing"));
 }
 
 #[test]
 fn settings_a_profile_does_not_mention_stay_unset() {
     let p: PerformanceSettings = serde_json::from_str(r#"{"dead_band_top":0.2}"#).unwrap();
-    assert_eq!((p.nkro_switch, p.game_mode, p.bottom_optimize), (None, None, None));
-    assert_eq!(serde_json::to_value(&p).unwrap().as_object().unwrap().len(), 1);
+    assert_eq!(
+        (p.nkro_switch, p.game_mode, p.bottom_optimize),
+        (None, None, None)
+    );
+    assert_eq!(
+        serde_json::to_value(&p).unwrap().as_object().unwrap().len(),
+        1
+    );
 }
 
 #[test]
@@ -136,16 +145,28 @@ fn closing_the_window_quits_unless_the_tray_is_chosen() {
 
 #[test]
 fn profile_names_reject_windows_reserved_device_names() {
-    for bad in ["CON", "con", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9"] {
-        assert!(safe_profile_name(bad).is_err(), "{bad:?} should be rejected");
+    for bad in [
+        "CON", "con", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9",
+    ] {
+        assert!(
+            safe_profile_name(bad).is_err(),
+            "{bad:?} should be rejected"
+        );
     }
 }
 
 #[test]
 fn macro_delay_clamp_never_emits_nul_terminator() {
-    let steps = vec![MacroStep::delay(u32::MAX), MacroStep::delay(65025), MacroStep::delay(65024)];
+    let steps = vec![
+        MacroStep::delay(u32::MAX),
+        MacroStep::delay(65025),
+        MacroStep::delay(65024),
+    ];
     let bytes = encode_macro(&steps).unwrap();
-    assert!(!bytes.contains(&0x00), "encoded delay must never contain 0x00");
+    assert!(
+        !bytes.contains(&0x00),
+        "encoded delay must never contain 0x00"
+    );
     let back = decode_macro(&bytes);
     assert_eq!(back.len(), 3);
     assert_eq!(back[0].delay_ms, 65024);
@@ -172,30 +193,46 @@ fn check_packet_policy_enforces_write_and_verification_gates() {
     // Unhandled (0xFF) is refused.
     let mut pkt = [0u8; REPORT_SIZE];
     pkt[0] = Cmd::Unhandled as u8;
-    assert!(Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err());
+    assert!(
+        Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err()
+    );
 
     // Unknown vendor sub-command on CUSTOM_CHANNEL is refused.
     let mut pkt = [0u8; REPORT_SIZE];
     pkt[0] = Cmd::GetKeyboardValue as u8;
     pkt[1] = CUSTOM_CHANNEL;
     pkt[2] = 0xFE;
-    assert!(Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err());
+    assert!(
+        Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err()
+    );
 
     // VialPrefix + TapDanceSet must obey the unverified board/firmware lock.
     let mut pkt = [0u8; REPORT_SIZE];
     pkt[0] = Cmd::VialPrefix as u8;
     pkt[1] = Vendor::ENTRY_OP;
     pkt[2] = Vendor::TapDanceSet as u8;
-    assert!(Mad68::check_packet_policy(&pkt, true, false, false, true, false, Some(12), "test").is_err());
-    assert!(Mad68::check_packet_policy(&pkt, true, false, false, false, true, Some(99), "test").is_err());
-    assert!(Mad68::check_packet_policy(&pkt, true, false, false, true, true, Some(12), "test").is_ok());
-    assert!(Mad68::check_packet_policy(&pkt, false, false, true, true, true, Some(12), "test").is_err());
+    assert!(
+        Mad68::check_packet_policy(&pkt, true, false, false, true, false, Some(12), "test")
+            .is_err()
+    );
+    assert!(
+        Mad68::check_packet_policy(&pkt, true, false, false, false, true, Some(99), "test")
+            .is_err()
+    );
+    assert!(
+        Mad68::check_packet_policy(&pkt, true, false, false, true, true, Some(12), "test").is_ok()
+    );
+    assert!(
+        Mad68::check_packet_policy(&pkt, false, false, true, true, true, Some(12), "test").is_err()
+    );
 
     // Unknown VialPrefix sub-command is refused.
     let mut pkt = [0u8; REPORT_SIZE];
     pkt[0] = Cmd::VialPrefix as u8;
     pkt[1] = 0x99;
-    assert!(Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err());
+    assert!(
+        Mad68::check_packet_policy(&pkt, true, true, true, true, true, Some(12), "test").is_err()
+    );
 }
 
 #[test]
@@ -336,7 +373,8 @@ impl crate::device::HidTransport for MockKeyboard {
                             as usize;
                         let count = pkt[BULK_SIZE_AT] as usize;
                         for i in 0..count {
-                            let (en, rel, prs) = st.rt.get(off + i).copied().unwrap_or((false, 0.5, 0.5));
+                            let (en, rel, prs) =
+                                st.rt.get(off + i).copied().unwrap_or((false, 0.5, 0.5));
                             let b = BULK_READ_DATA_AT + i * 5;
                             reply[b] = if en { 1 } else { 0 };
                             reply[b + 1..b + 3].copy_from_slice(&travel_bytes(rel));
@@ -431,7 +469,9 @@ fn bulk_actuation_write_only_triggers_flash_erase_on_final_chunk() {
     assert!(packets > 1, "75 keys should span multiple chunks");
     let ops = mock.state.lock().unwrap().sent_flash_ops.clone();
     assert_eq!(ops.len(), packets);
-    assert!(ops[..ops.len() - 1].iter().all(|&op| op == FlashOp::Normal as u8));
+    assert!(ops[..ops.len() - 1]
+        .iter()
+        .all(|&op| op == FlashOp::Normal as u8));
     assert_eq!(*ops.last().unwrap(), FlashOp::EraseAndWrite as u8);
 }
 
@@ -461,7 +501,10 @@ fn profile_plan_detects_dead_band_and_rgb_changes() {
         ..Default::default()
     });
     let plan = prof.plan(&mut kb, false).unwrap();
-    assert!(plan.light.is_some(), "RGB-only light change must be detected");
+    assert!(
+        plan.light.is_some(),
+        "RGB-only light change must be detected"
+    );
     assert!(
         plan.performance_patch.is_some(),
         "dead_band-only change must be detected"
@@ -485,7 +528,11 @@ fn emergency_backup_round_trips_and_rejects_corrupted_sha256() {
 
     let mut json: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let changes = plan_restore(&kb, &json).unwrap();
-    assert_eq!(changes.total(), 0, "fresh emergency backup should match device");
+    assert_eq!(
+        changes.total(),
+        0,
+        "fresh emergency backup should match device"
+    );
 
     // Corrupt keymap sha256 and ensure plan_restore rejects it.
     json["keymap"]["sha256"] = serde_json::Value::String("deadbeef".into());

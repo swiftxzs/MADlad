@@ -64,7 +64,9 @@ pub fn safe_profile_name(name: &str) -> Result<String, String> {
         return Err("profile name must be 1-40 chars of letters, digits, space, - or _".into());
     }
     if is_windows_reserved_name(trimmed) {
-        return Err(format!("profile name '{trimmed}' is a reserved Windows device name"));
+        return Err(format!(
+            "profile name '{trimmed}' is a reserved Windows device name"
+        ));
     }
     Ok(trimmed.to_string())
 }
@@ -268,7 +270,12 @@ impl Profile {
             list.clone()
         } else {
             let exe = self.trigger_exe.as_deref().unwrap_or("").trim().to_string();
-            let title = self.trigger_title.as_deref().unwrap_or("").trim().to_string();
+            let title = self
+                .trigger_title
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if !exe.is_empty() || !title.is_empty() {
                 vec![TriggerRule { exe, title }]
             } else {
@@ -418,7 +425,11 @@ impl Profile {
                     }
                 }
             }
-            if ok { Some(aks) } else { None }
+            if ok {
+                Some(aks)
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -501,7 +512,8 @@ impl Profile {
             };
         };
         if want.len() != kb.keymap_size() {
-            let src_cols = want.len() / (KEYCODE_SIZE * kb.layer_count_spec() * kb.matrix_rows()).max(1);
+            let src_cols =
+                want.len() / (KEYCODE_SIZE * kb.layer_count_spec() * kb.matrix_rows()).max(1);
             return KeymapStatus {
                 has_keymap: true,
                 matches: false,
@@ -587,7 +599,9 @@ impl Profile {
         if include_keymap {
             if let Some(ref hex_str) = self.keymap_hex {
                 if let Ok(want_km) = hex::decode(hex_str) {
-                    if want_km.len() == kb.keymap_size() && kb.read_keymap().ok().as_ref() != Some(&want_km) {
+                    if want_km.len() == kb.keymap_size()
+                        && kb.read_keymap().ok().as_ref() != Some(&want_km)
+                    {
                         keymap = Some(want_km);
                     }
                 }
@@ -602,13 +616,19 @@ impl Profile {
                 let differs = match kb.read_all_key_colors() {
                     Ok(have) => {
                         have.len() != want_kc.len()
-                            || have.iter().zip(want_kc.iter()).enumerate().any(|(i, (hc, wc))| {
-                                i < live.len()
-                                    && live[i]
-                                    && ((hc[0] as i32 - wc[0] as i32).abs() > COLOR_TOLERANCE
-                                        || (hc[1] as i32 - wc[1] as i32).abs() > COLOR_TOLERANCE
-                                        || (hc[2] as i32 - wc[2] as i32).abs() > COLOR_TOLERANCE)
-                            })
+                            || have
+                                .iter()
+                                .zip(want_kc.iter())
+                                .enumerate()
+                                .any(|(i, (hc, wc))| {
+                                    i < live.len()
+                                        && live[i]
+                                        && ((hc[0] as i32 - wc[0] as i32).abs() > COLOR_TOLERANCE
+                                            || (hc[1] as i32 - wc[1] as i32).abs()
+                                                > COLOR_TOLERANCE
+                                            || (hc[2] as i32 - wc[2] as i32).abs()
+                                                > COLOR_TOLERANCE)
+                                })
                     }
                     Err(_) => true,
                 };
@@ -737,7 +757,11 @@ impl Profile {
 
         Ok(ApplyPlan {
             profile_name: self.name.clone(),
-            actuation: if act_changes > 0 { Some(want_act) } else { None },
+            actuation: if act_changes > 0 {
+                Some(want_act)
+            } else {
+                None
+            },
             rapid_trigger: if rt_changes > 0 { Some(want_rt) } else { None },
             keymap,
             actuation_changes: act_changes,
@@ -883,8 +907,9 @@ pub fn default_profile(name: &str) -> Profile {
     Profile {
         profile_version: PROFILE_VERSION,
         name: name.to_string(),
-        description: "Plain baseline: 1.50 mm actuation, no lighting, no rapid trigger, no advanced keys."
-            .to_string(),
+        description:
+            "Plain baseline: 1.50 mm actuation, no lighting, no rapid trigger, no advanced keys."
+                .to_string(),
         actuation: ActuationSection {
             default_mm: 1.50,
             overrides_mm: BTreeMap::new(),
@@ -952,7 +977,9 @@ pub fn available_profiles(profile_dir: &Path) -> Vec<String> {
         .filter_map(|e| {
             let p = e.path();
             if p.extension().and_then(|s| s.to_str()) == Some("json") {
-                p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string())
+                p.file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string())
             } else {
                 None
             }

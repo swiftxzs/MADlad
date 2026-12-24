@@ -7,9 +7,8 @@ use crate::ui::keyboard::{
 use crate::ui::state::{PerfDraft, PerfSubtab, SharedViewRefs, TravelGaugeState};
 use crate::ui::tabs::TabAction;
 use crate::ui::theme::{
-    accent_slider, danger_btn, mono, panel_frame, primary_btn,
-    toggle_switch, ACCENT, BG, BORDER, BORDER_HI, CYAN, GOOD, INK, INK_2, INK_3, NESTED_BG,
-    ON_ACCENT, PANEL_BG,
+    accent_slider, danger_btn, mono, panel_frame, primary_btn, toggle_switch, ACCENT, BG, BORDER,
+    BORDER_HI, CYAN, GOOD, INK, INK_2, INK_3, NESTED_BG, ON_ACCENT, PANEL_BG,
 };
 
 const MM_MIN: f32 = 0.05;
@@ -32,7 +31,10 @@ fn mm_control(ui: &mut egui::Ui, val: &mut f32) {
                 .show_value(false),
         );
         for (label, by) in [("-.1", -0.1), ("-.05", -0.05)] {
-            if ui.add_sized([36.0, 28.0], egui::Button::new(mono(label, 11.0))).clicked() {
+            if ui
+                .add_sized([36.0, 28.0], egui::Button::new(mono(label, 11.0)))
+                .clicked()
+            {
                 step(val, by);
             }
         }
@@ -45,7 +47,10 @@ fn mm_control(ui: &mut egui::Ui, val: &mut f32) {
                 .suffix(" mm"),
         );
         for (label, by) in [("+.05", 0.05), ("+.1", 0.1)] {
-            if ui.add_sized([36.0, 28.0], egui::Button::new(mono(label, 11.0))).clicked() {
+            if ui
+                .add_sized([36.0, 28.0], egui::Button::new(mono(label, 11.0)))
+                .clicked()
+            {
                 step(val, by);
             }
         }
@@ -96,7 +101,12 @@ fn draw_switch_travel(
     let p = ui.painter_at(rect);
     let radius = CornerRadius::same(6);
     p.rect_filled(rect, radius, BG);
-    p.rect_stroke(rect, radius, Stroke::new(1.0_f32, BORDER), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, BORDER),
+        egui::StrokeKind::Inside,
+    );
 
     // The switch's travel column, with a ruler to its left and labels to its right.
     let track = Rect::from_min_max(
@@ -164,7 +174,10 @@ fn draw_switch_travel(
             x += 7.0;
         }
         // Keep the label inside the diagram even when the zone is very thin.
-        let y = zone.center().y.clamp(rect.top() + 14.0, rect.bottom() - 14.0);
+        let y = zone
+            .center()
+            .y
+            .clamp(rect.top() + 14.0, rect.bottom() - 14.0);
         p.text(
             Pos2::new(label_x, y),
             Align2::LEFT_CENTER,
@@ -196,8 +209,20 @@ fn draw_switch_travel(
     if draft.rt_enabled {
         let press_x = track.left() + track.width() * 0.33;
         let release_x = track.left() + track.width() * 0.67;
-        travel_arrow(&p, press_x, act_y, y_of(draft.act_mm + draft.rt_press_mm), GOOD);
-        travel_arrow(&p, release_x, act_y, y_of(draft.act_mm - draft.rt_release_mm), CYAN);
+        travel_arrow(
+            &p,
+            press_x,
+            act_y,
+            y_of(draft.act_mm + draft.rt_press_mm),
+            GOOD,
+        );
+        travel_arrow(
+            &p,
+            release_x,
+            act_y,
+            y_of(draft.act_mm - draft.rt_release_mm),
+            CYAN,
+        );
 
         // Below the actuation label, or above it near the bottom.
         let legend_y = if act_label_y + 32.0 <= rect.bottom() - 30.0 {
@@ -245,7 +270,13 @@ fn draw_travel_gauge(
     dead_bottom: f32,
 ) {
     let pressed = if let Some(mm) = focus_mm {
-        gauge.step(mm, draft.act_mm, draft.rt_enabled, draft.rt_press_mm, draft.rt_release_mm)
+        gauge.step(
+            mm,
+            draft.act_mm,
+            draft.rt_enabled,
+            draft.rt_press_mm,
+            draft.rt_release_mm,
+        )
     } else {
         gauge.is_pressed()
     };
@@ -253,7 +284,11 @@ fn draw_travel_gauge(
     draw_switch_travel(ui, focus_mm, pressed, draft, gauge, dead_top, dead_bottom);
 
     ui.horizontal(|ui| {
-        let (pill_bg, pill_fg) = if pressed { (ACCENT, ON_ACCENT) } else { (NESTED_BG, INK_3) };
+        let (pill_bg, pill_fg) = if pressed {
+            (ACCENT, ON_ACCENT)
+        } else {
+            (NESTED_BG, INK_3)
+        };
         egui::Frame::new()
             .fill(pill_bg)
             .stroke(Stroke::new(1.0_f32, BORDER))

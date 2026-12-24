@@ -39,7 +39,10 @@ pub fn draw(
 
         egui::Frame::new()
             .fill(PANEL_BG)
-            .stroke(Stroke::new(1.0_f32, if is_mismatch { WARN } else { BORDER }))
+            .stroke(Stroke::new(
+                1.0_f32,
+                if is_mismatch { WARN } else { BORDER },
+            ))
             .corner_radius(CornerRadius::same(6))
             .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {

@@ -475,7 +475,11 @@ fn apply_gain(value: u8, gain: f32) -> u8 {
 }
 
 pub fn encode_rgb_with_gain(r: u8, g: u8, b: u8, gain: [f32; 3]) -> [u8; 3] {
-    [apply_gain(r, gain[0]), apply_gain(g, gain[1]), apply_gain(b, gain[2])]
+    [
+        apply_gain(r, gain[0]),
+        apply_gain(g, gain[1]),
+        apply_gain(b, gain[2]),
+    ]
 }
 
 pub fn encode_rgb(r: u8, g: u8, b: u8) -> [u8; 3] {
@@ -493,7 +497,11 @@ pub fn decode_rgb_with_gain(data: &[u8], gain: [f32; 3]) -> (u8, u8, u8) {
             v
         }
     };
-    (inv(data[0], gain[0]), inv(data[1], gain[1]), inv(data[2], gain[2]))
+    (
+        inv(data[0], gain[0]),
+        inv(data[1], gain[1]),
+        inv(data[2], gain[2]),
+    )
 }
 
 pub fn decode_rgb(data: &[u8]) -> (u8, u8, u8) {
@@ -532,7 +540,11 @@ pub fn build(cmd: Cmd, payload: &[u8]) -> Result<[u8; REPORT_SIZE], String> {
 
 pub fn build_vendor(cmd: Cmd, sub: Vendor, payload: &[u8]) -> Result<[u8; REPORT_SIZE], String> {
     if payload.len() + 2 > MAX_PAYLOAD {
-        return Err(format!("payload {} exceeds {}", payload.len() + 2, MAX_PAYLOAD));
+        return Err(format!(
+            "payload {} exceeds {}",
+            payload.len() + 2,
+            MAX_PAYLOAD
+        ));
     }
     let mut buf = [0u8; REPORT_SIZE];
     buf[0] = cmd as u8;
@@ -606,27 +618,132 @@ pub struct EffectMeta {
 }
 
 pub const EFFECTS: &[EffectMeta] = &[
-    EffectMeta { id: 0,  name: "Close",                                  uses_color: false, animated: false },
-    EffectMeta { id: 1,  name: "Customization",                          uses_color: true,  animated: false },
-    EffectMeta { id: 2,  name: "Monochromatic Constant Brightness",      uses_color: true,  animated: false },
-    EffectMeta { id: 3,  name: "Focus",                                  uses_color: true,  animated: false },
-    EffectMeta { id: 4,  name: "Rainbow static decreasing up and down",  uses_color: true,  animated: false },
-    EffectMeta { id: 5,  name: "Rainbow static decreasing left and right", uses_color: true, animated: false },
-    EffectMeta { id: 6,  name: "Monochromatic Breathing",                uses_color: true,  animated: true },
-    EffectMeta { id: 7,  name: "Ribbon fluttering 1",                    uses_color: true,  animated: true },
-    EffectMeta { id: 8,  name: "Ribbon fluttering 2",                    uses_color: true,  animated: true },
-    EffectMeta { id: 9,  name: "Rotating Belt 1",                        uses_color: true,  animated: true },
-    EffectMeta { id: 11, name: "Rotating Belt 2",                        uses_color: true,  animated: true },
-    EffectMeta { id: 13, name: "Spectrum Cycle",                         uses_color: false, animated: true },
-    EffectMeta { id: 19, name: "Colorful Swirls 1",                      uses_color: false, animated: true },
-    EffectMeta { id: 23, name: "Colorful Swirls 2",                      uses_color: false, animated: true },
-    EffectMeta { id: 25, name: "Christmas",                              uses_color: false, animated: false },
-    EffectMeta { id: 26, name: "Spectrum Breathing",                     uses_color: true,  animated: true },
-    EffectMeta { id: 28, name: "Spectrum Floating",                      uses_color: true,  animated: true },
-    EffectMeta { id: 30, name: "Digital Rain",                           uses_color: false, animated: false },
-    EffectMeta { id: 31, name: "Monochromatic Lighting Up",              uses_color: true,  animated: true },
-    EffectMeta { id: 36, name: "Crucifix",                               uses_color: true,  animated: true },
-    EffectMeta { id: 39, name: "Fingertip Rainbow",                      uses_color: false, animated: true },
+    EffectMeta {
+        id: 0,
+        name: "Close",
+        uses_color: false,
+        animated: false,
+    },
+    EffectMeta {
+        id: 1,
+        name: "Customization",
+        uses_color: true,
+        animated: false,
+    },
+    EffectMeta {
+        id: 2,
+        name: "Monochromatic Constant Brightness",
+        uses_color: true,
+        animated: false,
+    },
+    EffectMeta {
+        id: 3,
+        name: "Focus",
+        uses_color: true,
+        animated: false,
+    },
+    EffectMeta {
+        id: 4,
+        name: "Rainbow static decreasing up and down",
+        uses_color: true,
+        animated: false,
+    },
+    EffectMeta {
+        id: 5,
+        name: "Rainbow static decreasing left and right",
+        uses_color: true,
+        animated: false,
+    },
+    EffectMeta {
+        id: 6,
+        name: "Monochromatic Breathing",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 7,
+        name: "Ribbon fluttering 1",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 8,
+        name: "Ribbon fluttering 2",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 9,
+        name: "Rotating Belt 1",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 11,
+        name: "Rotating Belt 2",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 13,
+        name: "Spectrum Cycle",
+        uses_color: false,
+        animated: true,
+    },
+    EffectMeta {
+        id: 19,
+        name: "Colorful Swirls 1",
+        uses_color: false,
+        animated: true,
+    },
+    EffectMeta {
+        id: 23,
+        name: "Colorful Swirls 2",
+        uses_color: false,
+        animated: true,
+    },
+    EffectMeta {
+        id: 25,
+        name: "Christmas",
+        uses_color: false,
+        animated: false,
+    },
+    EffectMeta {
+        id: 26,
+        name: "Spectrum Breathing",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 28,
+        name: "Spectrum Floating",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 30,
+        name: "Digital Rain",
+        uses_color: false,
+        animated: false,
+    },
+    EffectMeta {
+        id: 31,
+        name: "Monochromatic Lighting Up",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 36,
+        name: "Crucifix",
+        uses_color: true,
+        animated: true,
+    },
+    EffectMeta {
+        id: 39,
+        name: "Fingertip Rainbow",
+        uses_color: false,
+        animated: true,
+    },
 ];
 
 pub fn effect_meta(id: u8) -> Option<&'static EffectMeta> {

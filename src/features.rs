@@ -18,7 +18,9 @@ pub struct DksAction {
 
 impl DksAction {
     pub fn from_keycode(keycode: u16, status: u16) -> Self {
-        let bits = (0..DKS_STATUS_BITS).map(|i| ((status >> i) & 1) as u8).collect();
+        let bits = (0..DKS_STATUS_BITS)
+            .map(|i| ((status >> i) & 1) as u8)
+            .collect();
         Self {
             status,
             keycode,

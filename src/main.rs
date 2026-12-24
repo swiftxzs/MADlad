@@ -37,7 +37,10 @@ use crate::tray::{TrayAction, TrayController};
 use crate::ui::app::{load_window_icon, OpenMadApp};
 
 #[derive(Parser, Debug)]
-#[command(name = "MADlad", about = "Native Rust + egui driver for Madlions HE keyboards")]
+#[command(
+    name = "MADlad",
+    about = "Native Rust + egui driver for Madlions HE keyboards"
+)]
 struct Cli {
     /// Start hidden in the system tray
     #[arg(long)]
@@ -289,7 +292,8 @@ fn main() -> eframe::Result<()> {
             // but the tray icon failed to initialize.
             if start_minimized && tray.is_none() {
                 tray::show_window(hwnd);
-                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                cc.egui_ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Visible(true));
             }
             Ok(Box::new(OpenMadApp::new(
                 cc,

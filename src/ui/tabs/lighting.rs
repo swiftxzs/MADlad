@@ -70,7 +70,11 @@ pub fn draw(
 
     let make_light = |d: &LightingDraft| LightInfo {
         effect: d.effect,
-        speed: if d.speed >= 1 { d.speed } else { DEFAULT_EFFECT_SPEED },
+        speed: if d.speed >= 1 {
+            d.speed
+        } else {
+            DEFAULT_EFFECT_SPEED
+        },
         r: d.r,
         g: d.g,
         b: d.b,

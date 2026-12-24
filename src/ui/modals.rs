@@ -3,9 +3,7 @@ use std::path::PathBuf;
 
 use crate::features::LightInfo;
 use crate::profile::safe_profile_name;
-use crate::ui::state::{
-    ConfirmPurpose, ModalState, TextPromptPurpose, TypedConfirmPurpose,
-};
+use crate::ui::state::{ConfirmPurpose, ModalState, TextPromptPurpose, TypedConfirmPurpose};
 use crate::ui::theme::{
     danger_btn, mono, primary_btn, primary_btn_enabled, section_heading, subpanel_frame, ACCENT,
     BORDER_HI, DANGER, GOOD, INK, INK_2, INK_3, WARN,

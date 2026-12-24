@@ -482,7 +482,14 @@ pub fn show_window(hwnd: isize) {
         };
         unsafe {
             let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
-            ShowWindowAsync(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
+            ShowWindowAsync(
+                hwnd,
+                if IsIconic(hwnd) != 0 {
+                    SW_RESTORE
+                } else {
+                    SW_SHOW
+                },
+            );
             SetForegroundWindow(hwnd);
         }
     }

@@ -443,7 +443,11 @@ pub struct KeymapOverview {
     pub reason: String,
 }
 
-pub fn keymap_overview(profile_dir: &Path, kb: &Mad68, name: &str) -> Result<KeymapOverview, String> {
+pub fn keymap_overview(
+    profile_dir: &Path,
+    kb: &Mad68,
+    name: &str,
+) -> Result<KeymapOverview, String> {
     let live = kb.read_keymap()?;
     let live_hex = hex::encode(&live);
 
@@ -536,7 +540,11 @@ pub fn run_write_probe(kb: &Mad68) -> WriteProbeResult {
         }
     };
 
-    let target = if (original - 1.50).abs() > 0.10 { 1.50 } else { 2.20 };
+    let target = if (original - 1.50).abs() > 0.10 {
+        1.50
+    } else {
+        2.20
+    };
     res.original_mm = Some((original * 1000.0).round() / 1000.0);
     res.wrote_mm = Some(target);
 
@@ -597,8 +605,14 @@ pub fn build_and_save_diagnostic_report(
     let macro_cnt = kb.macro_count().unwrap_or(0);
     let macro_buf = kb.macro_buffer_size().unwrap_or(0);
 
-    let act_len = kb.read_actuation_bulk(0, None).map(|v| v.len()).unwrap_or(0);
-    let rt_len = kb.read_rapid_trigger_bulk(0, None).map(|v| v.len()).unwrap_or(0);
+    let act_len = kb
+        .read_actuation_bulk(0, None)
+        .map(|v| v.len())
+        .unwrap_or(0);
+    let rt_len = kb
+        .read_rapid_trigger_bulk(0, None)
+        .map(|v| v.len())
+        .unwrap_or(0);
     let kc_len = kb.read_all_key_colors().map(|v| v.len()).unwrap_or(0);
     let pop_mask: String = kb
         .populated_mask()
@@ -864,11 +878,17 @@ impl Sampler {
 
     pub fn set_focus(&self, pos: Option<(usize, usize)>) {
         *self.focus.lock().unwrap_or_else(|e| e.into_inner()) = pos;
-        self.focus_trace.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.focus_trace
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     pub fn set_active_profile(&self, name: Option<String>) {
-        *self.active_profile.lock().unwrap_or_else(|e| e.into_inner()) = name;
+        *self
+            .active_profile
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = name;
     }
 
     #[allow(dead_code)]
@@ -926,7 +946,10 @@ impl Sampler {
     /// be overwritten by an earlier preview.
     pub fn clear_preview(&self) {
         self.preview_epoch.fetch_add(1, Ordering::SeqCst);
-        *self.latest_preview.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .latest_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Coalesced "latest-wins" async write for rapid UI slider drags (e.g. LED
@@ -939,7 +962,10 @@ impl Sampler {
         let job: JobFn = Box::new(move |kb| {
             let _ = kb.and_then(f);
         });
-        *self.latest_preview.lock().unwrap_or_else(|e| e.into_inner()) = Some((epoch, job));
+        *self
+            .latest_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some((epoch, job));
         let _ = self.job_tx.try_send(JobMsg::WakePreview);
     }
 
@@ -1105,7 +1131,10 @@ impl Sampler {
                 {
                     let detected = self.detect_active_profile(&mut kb);
                     if detected.is_some() {
-                        *self.active_profile.lock().unwrap_or_else(|e| e.into_inner()) = detected;
+                        *self
+                            .active_profile
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = detected;
                     }
                 }
                 self.sample_loop(&rx, &mut kb, &mut backoff_secs)
@@ -1167,7 +1196,12 @@ impl Sampler {
         self.fail_pending_jobs(&rx, "sampler stopped");
     }
 
-    fn read_key_names(kb: &Mad68, rows: usize, cols: usize, total: usize) -> Result<Vec<Arc<str>>, String> {
+    fn read_key_names(
+        kb: &Mad68,
+        rows: usize,
+        cols: usize,
+        total: usize,
+    ) -> Result<Vec<Arc<str>>, String> {
         let keymap = kb.read_keymap()?;
         let mut names = Vec::with_capacity(total);
         for r in 0..rows {
@@ -1196,7 +1230,9 @@ impl Sampler {
 
         let mut names = Self::read_key_names(kb, rows, cols, total)?;
         let fallback_name: Arc<str> = Arc::from("?");
-        let calibration = kb.read_calibration_status().unwrap_or_else(|_| vec![1; total]);
+        let calibration = kb
+            .read_calibration_status()
+            .unwrap_or_else(|_| vec![1; total]);
         let mut baseline: Vec<u16> = Vec::new();
         let mut observed_range: Vec<i32> = Vec::new();
 
@@ -1298,8 +1334,8 @@ impl Sampler {
                     // Redraw while the reading visibly moves or the trace is still
                     // scrolling; resting-key noise is not movement.
                     let now = shown_travel(last_mm);
-                    let moving = now != last_focus_shown
-                        || trace.iter().any(|&v| shown_travel(v) != now);
+                    let moving =
+                        now != last_focus_shown || trace.iter().any(|&v| shown_travel(v) != now);
                     last_focus_shown = now;
                     {
                         let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -1421,7 +1457,13 @@ impl Sampler {
             }
 
             let wait = match pace {
-                Pace::Live if self.focus.lock().unwrap_or_else(|e| e.into_inner()).is_some() => {
+                Pace::Live
+                    if self
+                        .focus
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .is_some() =>
+                {
                     Duration::from_millis(5)
                 }
                 Pace::Live => self.interval,

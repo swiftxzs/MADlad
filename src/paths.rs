@@ -25,10 +25,7 @@ pub fn atomic_write(path: &std::path::Path, content: &[u8]) -> Result<(), String
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
     }
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -70,7 +67,10 @@ pub fn data_dir() -> PathBuf {
     }
     if let Ok(home) = std::env::var("USERPROFILE") {
         if !home.is_empty() {
-            return PathBuf::from(home).join("AppData").join("Roaming").join(app_name);
+            return PathBuf::from(home)
+                .join("AppData")
+                .join("Roaming")
+                .join(app_name);
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))

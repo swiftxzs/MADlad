@@ -23,156 +23,672 @@ pub struct KeyPos {
 
 pub const LAYOUT_65: &[&[KeyPos]] = &[
     &[
-        KeyPos { row: 0, col: 0, width_u: 1.0 },
-        KeyPos { row: 0, col: 1, width_u: 1.0 },
-        KeyPos { row: 0, col: 2, width_u: 1.0 },
-        KeyPos { row: 0, col: 3, width_u: 1.0 },
-        KeyPos { row: 0, col: 4, width_u: 1.0 },
-        KeyPos { row: 0, col: 5, width_u: 1.0 },
-        KeyPos { row: 0, col: 6, width_u: 1.0 },
-        KeyPos { row: 0, col: 7, width_u: 1.0 },
-        KeyPos { row: 0, col: 8, width_u: 1.0 },
-        KeyPos { row: 0, col: 9, width_u: 1.0 },
-        KeyPos { row: 0, col: 10, width_u: 1.0 },
-        KeyPos { row: 0, col: 11, width_u: 1.0 },
-        KeyPos { row: 0, col: 12, width_u: 1.0 },
-        KeyPos { row: 0, col: 13, width_u: 2.0 },
-        KeyPos { row: 0, col: 14, width_u: 1.0 },
+        KeyPos {
+            row: 0,
+            col: 0,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 1,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 2,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 3,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 4,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 5,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 6,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 7,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 8,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 12,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 13,
+            width_u: 2.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 14,
+            width_u: 1.0,
+        },
     ],
     &[
-        KeyPos { row: 1, col: 0, width_u: 1.5 },
-        KeyPos { row: 1, col: 1, width_u: 1.0 },
-        KeyPos { row: 1, col: 2, width_u: 1.0 },
-        KeyPos { row: 1, col: 3, width_u: 1.0 },
-        KeyPos { row: 1, col: 4, width_u: 1.0 },
-        KeyPos { row: 1, col: 5, width_u: 1.0 },
-        KeyPos { row: 1, col: 6, width_u: 1.0 },
-        KeyPos { row: 1, col: 7, width_u: 1.0 },
-        KeyPos { row: 1, col: 8, width_u: 1.0 },
-        KeyPos { row: 1, col: 9, width_u: 1.0 },
-        KeyPos { row: 1, col: 10, width_u: 1.0 },
-        KeyPos { row: 1, col: 11, width_u: 1.0 },
-        KeyPos { row: 1, col: 12, width_u: 1.0 },
-        KeyPos { row: 1, col: 13, width_u: 1.5 },
-        KeyPos { row: 1, col: 14, width_u: 1.0 },
+        KeyPos {
+            row: 1,
+            col: 0,
+            width_u: 1.5,
+        },
+        KeyPos {
+            row: 1,
+            col: 1,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 2,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 3,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 4,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 5,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 6,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 7,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 8,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 12,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 13,
+            width_u: 1.5,
+        },
+        KeyPos {
+            row: 1,
+            col: 14,
+            width_u: 1.0,
+        },
     ],
     &[
-        KeyPos { row: 2, col: 0, width_u: 1.75 },
-        KeyPos { row: 2, col: 1, width_u: 1.0 },
-        KeyPos { row: 2, col: 2, width_u: 1.0 },
-        KeyPos { row: 2, col: 3, width_u: 1.0 },
-        KeyPos { row: 2, col: 4, width_u: 1.0 },
-        KeyPos { row: 2, col: 5, width_u: 1.0 },
-        KeyPos { row: 2, col: 6, width_u: 1.0 },
-        KeyPos { row: 2, col: 7, width_u: 1.0 },
-        KeyPos { row: 2, col: 8, width_u: 1.0 },
-        KeyPos { row: 2, col: 9, width_u: 1.0 },
-        KeyPos { row: 2, col: 10, width_u: 1.0 },
-        KeyPos { row: 2, col: 11, width_u: 1.0 },
-        KeyPos { row: 2, col: 13, width_u: 2.25 },
-        KeyPos { row: 2, col: 14, width_u: 1.0 },
+        KeyPos {
+            row: 2,
+            col: 0,
+            width_u: 1.75,
+        },
+        KeyPos {
+            row: 2,
+            col: 1,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 2,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 3,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 4,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 5,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 6,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 7,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 8,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 13,
+            width_u: 2.25,
+        },
+        KeyPos {
+            row: 2,
+            col: 14,
+            width_u: 1.0,
+        },
     ],
     &[
-        KeyPos { row: 3, col: 0, width_u: 2.25 },
-        KeyPos { row: 3, col: 2, width_u: 1.0 },
-        KeyPos { row: 3, col: 3, width_u: 1.0 },
-        KeyPos { row: 3, col: 4, width_u: 1.0 },
-        KeyPos { row: 3, col: 5, width_u: 1.0 },
-        KeyPos { row: 3, col: 6, width_u: 1.0 },
-        KeyPos { row: 3, col: 7, width_u: 1.0 },
-        KeyPos { row: 3, col: 8, width_u: 1.0 },
-        KeyPos { row: 3, col: 9, width_u: 1.0 },
-        KeyPos { row: 3, col: 10, width_u: 1.0 },
-        KeyPos { row: 3, col: 11, width_u: 1.0 },
-        KeyPos { row: 3, col: 12, width_u: 1.75 },
-        KeyPos { row: 3, col: 13, width_u: 1.0 },
-        KeyPos { row: 3, col: 14, width_u: 1.0 },
+        KeyPos {
+            row: 3,
+            col: 0,
+            width_u: 2.25,
+        },
+        KeyPos {
+            row: 3,
+            col: 2,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 3,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 4,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 5,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 6,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 7,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 8,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 12,
+            width_u: 1.75,
+        },
+        KeyPos {
+            row: 3,
+            col: 13,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 14,
+            width_u: 1.0,
+        },
     ],
     &[
-        KeyPos { row: 4, col: 0, width_u: 1.25 },
-        KeyPos { row: 4, col: 1, width_u: 1.25 },
-        KeyPos { row: 4, col: 2, width_u: 1.25 },
-        KeyPos { row: 4, col: 6, width_u: 6.25 },
-        KeyPos { row: 4, col: 9, width_u: 1.0 },
-        KeyPos { row: 4, col: 10, width_u: 1.0 },
-        KeyPos { row: 4, col: 11, width_u: 1.0 },
-        KeyPos { row: 4, col: 12, width_u: 1.0 },
-        KeyPos { row: 4, col: 13, width_u: 1.0 },
-        KeyPos { row: 4, col: 14, width_u: 1.0 },
+        KeyPos {
+            row: 4,
+            col: 0,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 1,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 2,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 6,
+            width_u: 6.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 4,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 4,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 4,
+            col: 12,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 4,
+            col: 13,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 4,
+            col: 14,
+            width_u: 1.0,
+        },
     ],
 ];
 
 pub const LAYOUT_60: &[&[KeyPos]] = &[
     &[
-        KeyPos { row: 0, col: 0, width_u: 1.0 },
-        KeyPos { row: 0, col: 1, width_u: 1.0 },
-        KeyPos { row: 0, col: 2, width_u: 1.0 },
-        KeyPos { row: 0, col: 3, width_u: 1.0 },
-        KeyPos { row: 0, col: 4, width_u: 1.0 },
-        KeyPos { row: 0, col: 5, width_u: 1.0 },
-        KeyPos { row: 0, col: 6, width_u: 1.0 },
-        KeyPos { row: 0, col: 7, width_u: 1.0 },
-        KeyPos { row: 0, col: 8, width_u: 1.0 },
-        KeyPos { row: 0, col: 9, width_u: 1.0 },
-        KeyPos { row: 0, col: 10, width_u: 1.0 },
-        KeyPos { row: 0, col: 11, width_u: 1.0 },
-        KeyPos { row: 0, col: 12, width_u: 1.0 },
-        KeyPos { row: 0, col: 13, width_u: 2.0 },
+        KeyPos {
+            row: 0,
+            col: 0,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 1,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 2,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 3,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 4,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 5,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 6,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 7,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 8,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 12,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 0,
+            col: 13,
+            width_u: 2.0,
+        },
     ],
     &[
-        KeyPos { row: 1, col: 0, width_u: 1.5 },
-        KeyPos { row: 1, col: 1, width_u: 1.0 },
-        KeyPos { row: 1, col: 2, width_u: 1.0 },
-        KeyPos { row: 1, col: 3, width_u: 1.0 },
-        KeyPos { row: 1, col: 4, width_u: 1.0 },
-        KeyPos { row: 1, col: 5, width_u: 1.0 },
-        KeyPos { row: 1, col: 6, width_u: 1.0 },
-        KeyPos { row: 1, col: 7, width_u: 1.0 },
-        KeyPos { row: 1, col: 8, width_u: 1.0 },
-        KeyPos { row: 1, col: 9, width_u: 1.0 },
-        KeyPos { row: 1, col: 10, width_u: 1.0 },
-        KeyPos { row: 1, col: 11, width_u: 1.0 },
-        KeyPos { row: 1, col: 12, width_u: 1.0 },
-        KeyPos { row: 1, col: 13, width_u: 1.5 },
+        KeyPos {
+            row: 1,
+            col: 0,
+            width_u: 1.5,
+        },
+        KeyPos {
+            row: 1,
+            col: 1,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 2,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 3,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 4,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 5,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 6,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 7,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 8,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 12,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 1,
+            col: 13,
+            width_u: 1.5,
+        },
     ],
     &[
-        KeyPos { row: 2, col: 0, width_u: 1.75 },
-        KeyPos { row: 2, col: 1, width_u: 1.0 },
-        KeyPos { row: 2, col: 2, width_u: 1.0 },
-        KeyPos { row: 2, col: 3, width_u: 1.0 },
-        KeyPos { row: 2, col: 4, width_u: 1.0 },
-        KeyPos { row: 2, col: 5, width_u: 1.0 },
-        KeyPos { row: 2, col: 6, width_u: 1.0 },
-        KeyPos { row: 2, col: 7, width_u: 1.0 },
-        KeyPos { row: 2, col: 8, width_u: 1.0 },
-        KeyPos { row: 2, col: 9, width_u: 1.0 },
-        KeyPos { row: 2, col: 10, width_u: 1.0 },
-        KeyPos { row: 2, col: 11, width_u: 1.0 },
-        KeyPos { row: 2, col: 13, width_u: 2.25 },
+        KeyPos {
+            row: 2,
+            col: 0,
+            width_u: 1.75,
+        },
+        KeyPos {
+            row: 2,
+            col: 1,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 2,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 3,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 4,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 5,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 6,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 7,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 8,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 2,
+            col: 13,
+            width_u: 2.25,
+        },
     ],
     &[
-        KeyPos { row: 3, col: 0, width_u: 2.25 },
-        KeyPos { row: 3, col: 2, width_u: 1.0 },
-        KeyPos { row: 3, col: 3, width_u: 1.0 },
-        KeyPos { row: 3, col: 4, width_u: 1.0 },
-        KeyPos { row: 3, col: 5, width_u: 1.0 },
-        KeyPos { row: 3, col: 6, width_u: 1.0 },
-        KeyPos { row: 3, col: 7, width_u: 1.0 },
-        KeyPos { row: 3, col: 8, width_u: 1.0 },
-        KeyPos { row: 3, col: 9, width_u: 1.0 },
-        KeyPos { row: 3, col: 10, width_u: 1.0 },
-        KeyPos { row: 3, col: 11, width_u: 1.0 },
-        KeyPos { row: 3, col: 13, width_u: 2.75 },
+        KeyPos {
+            row: 3,
+            col: 0,
+            width_u: 2.25,
+        },
+        KeyPos {
+            row: 3,
+            col: 2,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 3,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 4,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 5,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 6,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 7,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 8,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 9,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 10,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 11,
+            width_u: 1.0,
+        },
+        KeyPos {
+            row: 3,
+            col: 13,
+            width_u: 2.75,
+        },
     ],
     &[
-        KeyPos { row: 4, col: 0, width_u: 1.25 },
-        KeyPos { row: 4, col: 1, width_u: 1.25 },
-        KeyPos { row: 4, col: 2, width_u: 1.25 },
-        KeyPos { row: 4, col: 6, width_u: 6.25 },
-        KeyPos { row: 4, col: 10, width_u: 1.25 },
-        KeyPos { row: 4, col: 11, width_u: 1.25 },
-        KeyPos { row: 4, col: 12, width_u: 1.25 },
-        KeyPos { row: 4, col: 13, width_u: 1.25 },
+        KeyPos {
+            row: 4,
+            col: 0,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 1,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 2,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 6,
+            width_u: 6.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 10,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 11,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 12,
+            width_u: 1.25,
+        },
+        KeyPos {
+            row: 4,
+            col: 13,
+            width_u: 1.25,
+        },
     ],
 ];
 
@@ -214,9 +730,12 @@ pub fn build_layout(rows: usize, cols: usize, populated: &[bool]) -> (Vec<Vec<Ke
     };
     if let Some(t) = table {
         let fits = populated.is_empty()
-            || t.iter()
-                .flat_map(|row| row.iter())
-                .all(|kp| populated.get(kp.row * cols + kp.col).copied().unwrap_or(false));
+            || t.iter().flat_map(|row| row.iter()).all(|kp| {
+                populated
+                    .get(kp.row * cols + kp.col)
+                    .copied()
+                    .unwrap_or(false)
+            });
         if fits {
             return (t.iter().map(|r| r.to_vec()).collect(), false);
         }
@@ -249,7 +768,11 @@ pub fn build_layout(rows: usize, cols: usize, populated: &[bool]) -> (Vec<Vec<Ke
     (grid, false)
 }
 
-pub fn populated_indices(layout: &[Vec<KeyPos>], cols: usize, populated: &[bool]) -> BTreeSet<usize> {
+pub fn populated_indices(
+    layout: &[Vec<KeyPos>],
+    cols: usize,
+    populated: &[bool],
+) -> BTreeSet<usize> {
     if !populated.is_empty() {
         let real: BTreeSet<usize> = populated
             .iter()
@@ -270,33 +793,59 @@ pub fn populated_indices(layout: &[Vec<KeyPos>], cols: usize, populated: &[bool]
 pub fn static_legend(r: usize, c: usize, cols: usize) -> &'static str {
     if cols == 14 {
         match (r, c) {
-            (0, 0) => "Esc", (0, 13) => "Backspace",
-            (1, 0) => "Tab", (1, 13) => "\\",
-            (2, 0) => "Caps", (2, 13) => "Enter",
-            (3, 0) => "Shift", (3, 13) => "Shift",
-            (4, 0) => "Ctrl", (4, 1) => "Win", (4, 2) => "Alt", (4, 6) => "",
-            (4, 10) => "Alt", (4, 11) => "Fn", (4, 12) => "Menu", (4, 13) => "Ctrl",
+            (0, 0) => "Esc",
+            (0, 13) => "Backspace",
+            (1, 0) => "Tab",
+            (1, 13) => "\\",
+            (2, 0) => "Caps",
+            (2, 13) => "Enter",
+            (3, 0) => "Shift",
+            (3, 13) => "Shift",
+            (4, 0) => "Ctrl",
+            (4, 1) => "Win",
+            (4, 2) => "Alt",
+            (4, 6) => "",
+            (4, 10) => "Alt",
+            (4, 11) => "Fn",
+            (4, 12) => "Menu",
+            (4, 13) => "Ctrl",
             _ => static_alpha(r, c),
         }
     } else {
         match (r, c) {
-            (0, 0) => "Esc", (0, 13) => "Backspace", (0, 14) => "Del",
-            (1, 0) => "Tab", (1, 13) => "\\", (1, 14) => "PgUp",
-            (2, 0) => "Caps", (2, 13) => "Enter", (2, 14) => "PgDn",
-            (3, 0) => "Shift", (3, 12) => "Shift", (3, 13) => "Up", (3, 14) => "End",
-            (4, 0) => "Ctrl", (4, 1) => "Win", (4, 2) => "Alt", (4, 6) => "",
-            (4, 9) => "Alt", (4, 10) => "Fn", (4, 11) => "Ctrl", (4, 12) => "<-",
-            (4, 13) => "Dn", (4, 14) => "->",
+            (0, 0) => "Esc",
+            (0, 13) => "Backspace",
+            (0, 14) => "Del",
+            (1, 0) => "Tab",
+            (1, 13) => "\\",
+            (1, 14) => "PgUp",
+            (2, 0) => "Caps",
+            (2, 13) => "Enter",
+            (2, 14) => "PgDn",
+            (3, 0) => "Shift",
+            (3, 12) => "Shift",
+            (3, 13) => "Up",
+            (3, 14) => "End",
+            (4, 0) => "Ctrl",
+            (4, 1) => "Win",
+            (4, 2) => "Alt",
+            (4, 6) => "",
+            (4, 9) => "Alt",
+            (4, 10) => "Fn",
+            (4, 11) => "Ctrl",
+            (4, 12) => "<-",
+            (4, 13) => "Dn",
+            (4, 14) => "->",
             _ => static_alpha(r, c),
         }
     }
 }
 
 fn static_alpha(r: usize, c: usize) -> &'static str {
-    const R0: &[&str] = &["1","2","3","4","5","6","7","8","9","0","-","="];
-    const R1: &[&str] = &["Q","W","E","R","T","Y","U","I","O","P","[","]"];
-    const R2: &[&str] = &["A","S","D","F","G","H","J","K","L",";","'"];
-    const R3: &[&str] = &["Z","X","C","V","B","N","M",",",".","/"];
+    const R0: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
+    const R1: &[&str] = &["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]"];
+    const R2: &[&str] = &["A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'"];
+    const R3: &[&str] = &["Z", "X", "C", "V", "B", "N", "M", ",", ".", "/"];
     match r {
         0 if (1..=12).contains(&c) => R0[c - 1],
         1 if (1..=12).contains(&c) => R1[c - 1],
@@ -314,7 +863,13 @@ pub enum BoardMode {
     Adv,
 }
 
-pub fn key_label_for(config: Option<&FullConfig>, layer: usize, r: usize, c: usize, cols: usize) -> String {
+pub fn key_label_for(
+    config: Option<&FullConfig>,
+    layer: usize,
+    r: usize,
+    c: usize,
+    cols: usize,
+) -> String {
     if let Some(cfg) = config {
         if let Some(cell) = cfg
             .layers
@@ -434,11 +989,7 @@ fn draw_board_with_layout(
             // Below this the reading is sensor noise on a resting key.
             let pressed = telemetry.filter(|kt| kt.mm >= 0.1);
 
-            let resp = ui.interact(
-                cap_rect,
-                ui.id().with(("kcap", key_idx)),
-                Sense::click(),
-            );
+            let resp = ui.interact(cap_rect, ui.id().with(("kcap", key_idx)), Sense::click());
             if resp.clicked() {
                 clicked_key = Some(key_idx);
             }
@@ -461,11 +1012,13 @@ fn draw_board_with_layout(
             if let Some(kt) = pressed {
                 let depth = (kt.mm / FULL_TRAVEL_MM).clamp(0.0, 1.0);
                 let act = profile.map(|p| p.actuation_for(kp.row, kp.col));
-                let color = if act.is_some_and(|a| kt.mm >= a) { GOOD } else { CYAN };
-                let fill = Rect::from_min_size(
-                    face.min,
-                    Vec2::new(face.width(), face.height() * depth),
-                );
+                let color = if act.is_some_and(|a| kt.mm >= a) {
+                    GOOD
+                } else {
+                    CYAN
+                };
+                let fill =
+                    Rect::from_min_size(face.min, Vec2::new(face.width(), face.height() * depth));
                 painter.rect_filled(fill, cap_round, color.gamma_multiply(0.25));
                 painter.rect_filled(
                     Rect::from_min_size(
@@ -478,7 +1031,10 @@ fn draw_board_with_layout(
                 if let Some(a) = act {
                     let ay = face.top() + (a / FULL_TRAVEL_MM).clamp(0.0, 1.0) * face.height();
                     painter.line_segment(
-                        [Pos2::new(face.right() - 8.0, ay), Pos2::new(face.right(), ay)],
+                        [
+                            Pos2::new(face.right() - 8.0, ay),
+                            Pos2::new(face.right(), ay),
+                        ],
                         Stroke::new(1.5_f32, ACCENT),
                     );
                 }
@@ -640,13 +1196,22 @@ pub enum SelAction {
 pub fn draw_sel_bar(ui: &mut egui::Ui) -> SelAction {
     let mut act = SelAction::None;
     ui.vertical(|ui| {
-        if ui.add_sized([125.0, 32.0], egui::Button::new("Select all")).clicked() {
+        if ui
+            .add_sized([125.0, 32.0], egui::Button::new("Select all"))
+            .clicked()
+        {
             act = SelAction::SelectAll;
         }
-        if ui.add_sized([125.0, 32.0], egui::Button::new("Select invert")).clicked() {
+        if ui
+            .add_sized([125.0, 32.0], egui::Button::new("Select invert"))
+            .clicked()
+        {
             act = SelAction::SelectInvert;
         }
-        if ui.add_sized([125.0, 32.0], egui::Button::new("Deselect all")).clicked() {
+        if ui
+            .add_sized([125.0, 32.0], egui::Button::new("Deselect all"))
+            .clicked()
+        {
             act = SelAction::SelectNone;
         }
     });

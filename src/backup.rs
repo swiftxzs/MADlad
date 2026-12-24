@@ -349,17 +349,35 @@ pub struct RestoreChanges {
 impl RestoreChanges {
     pub fn total(&self) -> usize {
         let mut n = 0;
-        if self.keymap.is_some() { n += 1; }
-        if self.macros.is_some() { n += 1; }
+        if self.keymap.is_some() {
+            n += 1;
+        }
+        if self.macros.is_some() {
+            n += 1;
+        }
         n += self.actuation.len();
         n += self.rapid_trigger.len();
-        if self.dead_band.is_some() { n += 1; }
-        if self.feature_flags.is_some() { n += 1; }
-        if self.game_mode.is_some() { n += 1; }
-        if self.bottom_optimize.is_some() { n += 1; }
-        if self.box_light.is_some() { n += 1; }
-        if self.light_info.is_some() { n += 1; }
-        if self.key_colors.is_some() { n += 1; }
+        if self.dead_band.is_some() {
+            n += 1;
+        }
+        if self.feature_flags.is_some() {
+            n += 1;
+        }
+        if self.game_mode.is_some() {
+            n += 1;
+        }
+        if self.bottom_optimize.is_some() {
+            n += 1;
+        }
+        if self.box_light.is_some() {
+            n += 1;
+        }
+        if self.light_info.is_some() {
+            n += 1;
+        }
+        if self.key_colors.is_some() {
+            n += 1;
+        }
         n += self.advanced_keys.len();
         n += self.dks.len();
         n
@@ -705,10 +723,7 @@ pub fn apply_restore(kb: &Mad68, changes: &RestoreChanges) -> Result<(), String>
     {
         kb.commit_to_flash()?;
     }
-    if changes.light_info.is_some()
-        || changes.key_colors.is_some()
-        || changes.box_light.is_some()
-    {
+    if changes.light_info.is_some() || changes.key_colors.is_some() || changes.box_light.is_some() {
         kb.save_lighting()?;
     }
     Ok(())

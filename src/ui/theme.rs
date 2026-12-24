@@ -117,7 +117,11 @@ fn load_fonts(ctx: &egui::Context) {
     prefer_font(
         &mut fonts,
         FontFamily::Monospace,
-        &["JetBrainsMono-Regular.ttf", "CascadiaMono.ttf", "consola.ttf"],
+        &[
+            "JetBrainsMono-Regular.ttf",
+            "CascadiaMono.ttf",
+            "consola.ttf",
+        ],
     );
     if let Ok(bytes) = std::fs::read("C:\\Windows\\Fonts\\seguisym.ttf") {
         fonts
@@ -203,11 +207,21 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.spacing.window_margin = egui::Margin::same(14);
     style.spacing.slider_width = 180.0;
     style.spacing.slider_rail_height = 5.0;
-    style.text_styles.insert(TextStyle::Heading, heading_font(19.0));
-    style.text_styles.insert(TextStyle::Body, FontId::proportional(13.5));
-    style.text_styles.insert(TextStyle::Button, FontId::proportional(13.0));
-    style.text_styles.insert(TextStyle::Small, FontId::proportional(10.5));
-    style.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.5));
+    style
+        .text_styles
+        .insert(TextStyle::Heading, heading_font(19.0));
+    style
+        .text_styles
+        .insert(TextStyle::Body, FontId::proportional(13.5));
+    style
+        .text_styles
+        .insert(TextStyle::Button, FontId::proportional(13.0));
+    style
+        .text_styles
+        .insert(TextStyle::Small, FontId::proportional(10.5));
+    style
+        .text_styles
+        .insert(TextStyle::Monospace, FontId::monospace(12.5));
     style.drag_value_text_style = TextStyle::Monospace;
     ctx.set_style(style);
 }
@@ -235,17 +249,23 @@ pub fn primary_btn(ui: &mut egui::Ui, label: &str) -> egui::Response {
 pub fn primary_btn_enabled(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(label).font(heading_font(13.0)).color(ON_ACCENT))
-            .fill(ACCENT)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-            .min_size(Vec2::new(0.0, 32.0)),
+        egui::Button::new(
+            RichText::new(label)
+                .font(heading_font(13.0))
+                .color(ON_ACCENT),
+        )
+        .fill(ACCENT)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+        .min_size(Vec2::new(0.0, 32.0)),
     )
 }
 
 pub fn segment_btn(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
     let text = if selected {
-        RichText::new(label).font(heading_font(12.5)).color(ON_ACCENT)
+        RichText::new(label)
+            .font(heading_font(12.5))
+            .color(ON_ACCENT)
     } else {
         RichText::new(label).size(12.5).color(INK_2)
     };
@@ -268,7 +288,10 @@ pub fn danger_btn(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(
         egui::Button::new(RichText::new(label).color(DANGER))
             .fill(Color32::from_rgba_unmultiplied(248, 113, 113, 24))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 130)))
+            .stroke(Stroke::new(
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(248, 113, 113, 130),
+            ))
             .corner_radius(CornerRadius::same(RADIUS_CONTROL))
             .min_size(Vec2::new(0.0, 32.0)),
     )
@@ -363,8 +386,10 @@ impl ToastQueue {
                             .inner_margin(egui::Margin::symmetric(14, 9))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    let (dot_rect, _) = ui
-                                        .allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
+                                    let (dot_rect, _) = ui.allocate_exact_size(
+                                        Vec2::splat(8.0),
+                                        egui::Sense::hover(),
+                                    );
                                     ui.painter().circle_filled(dot_rect.center(), 3.5, accent);
                                     ui.label(RichText::new(&t.message).color(text_col).size(13.0));
                                 });

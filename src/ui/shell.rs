@@ -7,9 +7,7 @@ use egui::{
 
 use crate::settings::get_start_at_login;
 use crate::ui::app::OpenMadApp;
-use crate::ui::state::{
-    ConfirmPurpose, HudView, ModalState, Screen, Tab, TextPromptPurpose,
-};
+use crate::ui::state::{ConfirmPurpose, HudView, ModalState, Screen, Tab, TextPromptPurpose};
 use crate::ui::tabs::other_settings;
 use crate::ui::theme::{
     heading_font, mono, primary_btn_enabled, ACCENT, BORDER, DANGER, GOOD, INK, INK_3, NESTED_BG,
@@ -71,7 +69,10 @@ fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
         }
         Icon::Remap => {
             outline(Rect::from_center_size(c, Vec2::new(19.0, 17.0)), 3);
-            outline(Rect::from_center_size(at(0.0, -1.5), Vec2::new(11.0, 8.0)), 1);
+            outline(
+                Rect::from_center_size(at(0.0, -1.5), Vec2::new(11.0, 8.0)),
+                1,
+            );
         }
         Icon::Lighting => {
             p.circle_stroke(c, 4.0, s);
@@ -84,7 +85,12 @@ fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
         Icon::Advanced => {
             for dy in [-3.5_f32, 3.5] {
                 p.add(Shape::closed_line(
-                    vec![at(0.0, dy - 5.0), at(9.0, dy), at(0.0, dy + 5.0), at(-9.0, dy)],
+                    vec![
+                        at(0.0, dy - 5.0),
+                        at(9.0, dy),
+                        at(0.0, dy + 5.0),
+                        at(-9.0, dy),
+                    ],
                     s,
                 ));
             }
@@ -149,7 +155,12 @@ fn rail_item(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> egui::Resp
     } else {
         INK_3
     };
-    paint_icon(p, Pos2::new(rect.center().x, rect.top() + 19.0), icon, color);
+    paint_icon(
+        p,
+        Pos2::new(rect.center().x, rect.top() + 19.0),
+        icon,
+        color,
+    );
     p.text(
         Pos2::new(rect.center().x, rect.bottom() - 6.0),
         Align2::CENTER_BOTTOM,
@@ -302,11 +313,7 @@ impl OpenMadApp {
             let tag_ink = if active { ON_ACCENT } else { INK_3 };
 
             let mut job = LayoutJob::default();
-            job.append(
-                &p.name,
-                0.0,
-                TextFormat::simple(heading_font(13.0), ink),
-            );
+            job.append(&p.name, 0.0, TextFormat::simple(heading_font(13.0), ink));
             for (show, tag) in [(on_board, "BOARD"), (is_default, "DEFAULT")] {
                 if show {
                     job.append(
@@ -423,8 +430,12 @@ impl OpenMadApp {
         if ui
             .add(
                 egui::Button::new(
-                    RichText::new(if enabled { "Auto-switch on" } else { "Auto-switch off" })
-                        .color(if enabled { ACCENT } else { INK_3 }),
+                    RichText::new(if enabled {
+                        "Auto-switch on"
+                    } else {
+                        "Auto-switch off"
+                    })
+                    .color(if enabled { ACCENT } else { INK_3 }),
                 )
                 .stroke(Stroke::new(1.0_f32, if enabled { ACCENT } else { BORDER })),
             )

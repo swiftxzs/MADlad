@@ -442,7 +442,10 @@ impl Switcher {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        let _io = self.config_io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _io = self
+            .config_io_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.config.enabled = enabled;
@@ -478,7 +481,10 @@ impl Switcher {
     }
 
     pub fn reload_config(&self) {
-        let _io = self.config_io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _io = self
+            .config_io_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if let Ok(fresh) = SwitcherConfig::load(&self.config_path) {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let enabled = fresh.enabled;
@@ -493,7 +499,10 @@ impl Switcher {
     }
 
     pub fn reload_rules_preserve_enabled(&self) {
-        let _io = self.config_io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _io = self
+            .config_io_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if let Ok(fresh) = SwitcherConfig::load(&self.config_path) {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.config.rules = fresh.rules;
@@ -769,7 +778,11 @@ pub fn reconcile_rules(profile_dir: &Path, config_path: &Path) -> usize {
                 wanted.push(Rule {
                     profile: name.clone(),
                     exe: if t.exe.is_empty() { None } else { Some(t.exe) },
-                    title_contains: if t.title.is_empty() { None } else { Some(t.title) },
+                    title_contains: if t.title.is_empty() {
+                        None
+                    } else {
+                        Some(t.title)
+                    },
                 });
             }
         }
@@ -817,7 +830,11 @@ pub fn sync_rule_for(_profile_dir: &Path, config_path: &Path, name: &str, prof: 
         cfg.rules.push(Rule {
             profile: name.to_string(),
             exe: if t.exe.is_empty() { None } else { Some(t.exe) },
-            title_contains: if t.title.is_empty() { None } else { Some(t.title) },
+            title_contains: if t.title.is_empty() {
+                None
+            } else {
+                Some(t.title)
+            },
         });
     }
     let _ = cfg.save(config_path);

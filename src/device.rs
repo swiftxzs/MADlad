@@ -132,7 +132,8 @@ fn find_config_interface_with(
         ));
     }
 
-    candidates.sort_by(|a, b| (a.product_id, a.path.as_bytes()).cmp(&(b.product_id, b.path.as_bytes())));
+    candidates
+        .sort_by(|a, b| (a.product_id, a.path.as_bytes()).cmp(&(b.product_id, b.path.as_bytes())));
     Ok(candidates.remove(0))
 }
 
@@ -419,11 +420,7 @@ impl Mad68 {
             ));
         }
 
-        if is_write
-            && writes
-            && !allow_unverified
-            && !(firmware_verified && spec_verified)
-        {
+        if is_write && writes && !allow_unverified && !(firmware_verified && spec_verified) {
             let got = protocol_version_cached
                 .map(|v| v.to_string())
                 .unwrap_or_else(|| "no answer".to_string());
@@ -607,7 +604,12 @@ impl Mad68 {
             let off = base
                 .checked_add(out.len())
                 .and_then(|v| u16::try_from(v).ok())
-                .ok_or_else(|| format!("buffer read offset overflow at base={base} len={}", out.len()))?;
+                .ok_or_else(|| {
+                    format!(
+                        "buffer read offset overflow at base={base} len={}",
+                        out.len()
+                    )
+                })?;
             let pkt = build_buffer_read(cmd, off, want as u8)?;
             let reply = self.send(pkt)?;
             let chunk = reply.buffer_data();
@@ -648,7 +650,13 @@ impl Mad68 {
         if data.len() != want {
             return Err(format!(
                 "keymap for the {} must be {} bytes ({} layers x {} x {} x {}), got {}",
-                self.spec.name, want, self.spec.layers, self.spec.rows, self.spec.cols, KEYCODE_SIZE, data.len()
+                self.spec.name,
+                want,
+                self.spec.layers,
+                self.spec.rows,
+                self.spec.cols,
+                KEYCODE_SIZE,
+                data.len()
             ));
         }
         self.write_buffer(Cmd::DynamicKeymapSetBuffer, data, 0)
@@ -727,7 +735,12 @@ impl Mad68 {
 
     // HE features (bulk)
 
-    fn bulk_request(&self, sub: Vendor, offset: u16, count: u8) -> Result<[u8; REPORT_SIZE], String> {
+    fn bulk_request(
+        &self,
+        sub: Vendor,
+        offset: u16,
+        count: u8,
+    ) -> Result<[u8; REPORT_SIZE], String> {
         let mut payload = [0u8; MAX_PAYLOAD];
         payload[0] = CUSTOM_CHANNEL;
         payload[1] = sub as u8;
@@ -767,7 +780,11 @@ impl Mad68 {
         Ok(())
     }
 
-    pub fn read_actuation_bulk(&self, offset: usize, count: Option<usize>) -> Result<Vec<f32>, String> {
+    pub fn read_actuation_bulk(
+        &self,
+        offset: usize,
+        count: Option<usize>,
+    ) -> Result<Vec<f32>, String> {
         let total = count.unwrap_or_else(|| self.total_keys().saturating_sub(offset));
         let mut out = Vec::with_capacity(total);
         while out.len() < total {
@@ -1106,7 +1123,11 @@ impl Mad68 {
         payload[4] = SubField::Set as u8;
         payload[5] = key.index;
         payload[6] = key.mode_enum() as u8;
-        payload[7] = if key.id >= 0x1A { key.id - 0x1A } else { key.id };
+        payload[7] = if key.id >= 0x1A {
+            key.id - 0x1A
+        } else {
+            key.id
+        };
         let [ap_hi, ap_lo] = key.rs_apc_lv.to_be_bytes();
         payload[8] = ap_hi;
         payload[9] = ap_lo;
@@ -1411,7 +1432,12 @@ impl Mad68 {
             Vendor::MixAxle,
         ];
         safe.into_iter()
-            .map(|sub| (sub.name(), self.vendor_get(sub, &[]).map(|r| r.payload().to_vec())))
+            .map(|sub| {
+                (
+                    sub.name(),
+                    self.vendor_get(sub, &[]).map(|r| r.payload().to_vec()),
+                )
+            })
             .collect()
     }
 }
