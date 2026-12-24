@@ -653,7 +653,7 @@ impl Mad68 {
         self.read_buffer(Cmd::DynamicKeymapGetBuffer, self.keymap_size(), 0)
     }
 
-    pub fn write_keymap(&self, data: &[u8]) -> Result<(), String> {
+    pub fn write_keymap(&mut self, data: &[u8]) -> Result<(), String> {
         let want = self.keymap_size();
         if data.len() != want {
             return Err(format!(
@@ -667,7 +667,9 @@ impl Mad68 {
                 data.len()
             ));
         }
-        self.write_buffer(Cmd::DynamicKeymapSetBuffer, data, 0)
+        let res = self.write_buffer(Cmd::DynamicKeymapSetBuffer, data, 0);
+        self.invalidate_populated_cache();
+        res
     }
 
     #[allow(dead_code)]
@@ -679,11 +681,18 @@ impl Mad68 {
         Ok(u16::from_be_bytes([p[3], p[4]]))
     }
 
-    pub fn write_keycode(&self, layer: u8, row: u8, col: u8, keycode: u16) -> Result<(), String> {
+    pub fn write_keycode(
+        &mut self,
+        layer: u8,
+        row: u8,
+        col: u8,
+        keycode: u16,
+    ) -> Result<(), String> {
         self.check_layer(layer)?;
         self.check_key_coords(row, col)?;
         let [hi, lo] = keycode.to_be_bytes();
         self.cmd(Cmd::DynamicKeymapSetKeycode, &[layer, row, col, hi, lo])?;
+        self.invalidate_populated_cache();
         Ok(())
     }
 
@@ -1078,7 +1087,7 @@ impl Mad68 {
             let base = layer * total * KEYCODE_SIZE;
             for (i, slot) in out.iter_mut().enumerate() {
                 let off = base + i * KEYCODE_SIZE;
-                if off + 1 < km.len() && (km[off] != 0 || km[off + 1] != 0) {
+                if off + 1 < km.len() && u16::from_be_bytes([km[off], km[off + 1]]) > 1 {
                     *slot = true;
                 }
             }
@@ -1090,13 +1099,22 @@ impl Mad68 {
         self.populated_known
     }
 
+    pub fn invalidate_populated_cache(&mut self) {
+        self.populated_cache = None;
+        self.populated_known = false;
+    }
+
     pub fn populated_mask(&mut self) -> Vec<bool> {
+        self.populated_mask_with(None)
+    }
+
+    pub fn populated_mask_with(&mut self, keymap: Option<&[u8]>) -> Vec<bool> {
         if let Some(ref mask) = self.populated_cache {
             return mask.clone();
         }
         let total = self.total_keys();
         let cal = self.calibration_mask();
-        let km = self.keymap_mask(None);
+        let km = self.keymap_mask(keymap);
         let mut merged = vec![false; total];
         if let Some(ref c) = cal {
             for (dst, &src) in merged.iter_mut().zip(c.iter()) {

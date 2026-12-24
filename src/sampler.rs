@@ -99,6 +99,11 @@ pub fn write_onboard(name: &str) -> OnboardState {
     state
 }
 
+pub fn clear_onboard() -> OnboardState {
+    let _ = std::fs::remove_file(onboard_path());
+    OnboardState::default()
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct KeyTelemetry {
@@ -200,6 +205,7 @@ pub struct FullConfig {
     pub macro_count: u8,
     pub macro_buffer_size: u16,
     pub board: String,
+    pub product_string: Option<String>,
     pub product_id: u16,
     pub rows: usize,
     pub cols: usize,
@@ -376,7 +382,7 @@ pub fn read_full_config(kb: &mut Mad68) -> Result<FullConfig, String> {
     let bottom_optimize = kb.read_bottom_optimize().unwrap_or(0);
     let actuation = kb.read_actuation_bulk(0, None)?;
     let rapid_trigger = kb.read_rapid_trigger_bulk(0, None)?;
-    let populated = kb.populated_mask();
+    let populated = kb.populated_mask_with(Some(&keymap));
     let spec = kb.spec.clone();
 
     let caps = Capabilities {
@@ -416,6 +422,7 @@ pub fn read_full_config(kb: &mut Mad68) -> Result<FullConfig, String> {
         macro_count,
         macro_buffer_size: kb.macro_buffer_size().unwrap_or(0),
         board: spec.name.clone(),
+        product_string: kb.info.product_string.clone(),
         product_id: spec.product_id,
         rows: spec.rows,
         cols: spec.cols,
@@ -619,7 +626,8 @@ pub fn build_and_save_diagnostic_report(
     let raw_keymap = kb.read_keymap().ok();
     let cal_mask = kb.calibration_mask().map(mask_to_str);
     let km_mask = kb.keymap_mask(raw_keymap.as_deref()).map(mask_to_str);
-    let pop_mask = mask_to_str(kb.populated_mask());
+    kb.invalidate_populated_cache();
+    let pop_mask = mask_to_str(kb.populated_mask_with(raw_keymap.as_deref()));
     let pop_known = kb.populated_known();
 
     let mut probes = BTreeMap::new();
@@ -796,6 +804,7 @@ pub struct Sampler {
     active_profile: Arc<Mutex<Option<String>>>,
     reset_flag: Arc<AtomicBool>,
     keymap_dirty: Arc<AtomicBool>,
+    calibration_dirty: Arc<AtomicBool>,
     preview_epoch: AtomicU64,
     latest_preview: Mutex<Option<(u64, JobFn)>>,
     job_tx: mpsc::SyncSender<JobMsg>,
@@ -826,6 +835,7 @@ impl Sampler {
             active_profile: Arc::new(Mutex::new(None)),
             reset_flag: Arc::new(AtomicBool::new(false)),
             keymap_dirty: Arc::new(AtomicBool::new(false)),
+            calibration_dirty: Arc::new(AtomicBool::new(false)),
             preview_epoch: AtomicU64::new(0),
             latest_preview: Mutex::new(None),
             job_tx,
@@ -915,6 +925,10 @@ impl Sampler {
 
     pub fn refresh_keymap(&self) {
         self.keymap_dirty.store(true, Ordering::Relaxed);
+    }
+
+    pub fn refresh_calibration(&self) {
+        self.calibration_dirty.store(true, Ordering::Relaxed);
     }
 
     pub fn submit<T, F>(&self, f: F) -> Result<T, String>
@@ -1250,7 +1264,7 @@ impl Sampler {
 
         let mut names = Self::read_key_names(kb, rows, cols, total)?;
         let fallback_name: Arc<str> = Arc::from("?");
-        let calibration = kb
+        let mut calibration = kb
             .read_calibration_status()
             .unwrap_or_else(|_| vec![1; total]);
         let mut baseline: Vec<u16> = Vec::new();
@@ -1264,6 +1278,7 @@ impl Sampler {
         // What was last announced, so the UI only repaints for visible changes.
         let mut shown: Vec<u16> = Vec::new();
         let mut shown_meta: (u32, Option<String>) = (0, None);
+        let mut shown_cal: Vec<u8> = Vec::new();
         let mut last_focus_shown = u16::MAX;
         let mut idle = false;
         let mut last_heartbeat = Instant::now();
@@ -1277,6 +1292,12 @@ impl Sampler {
             if self.keymap_dirty.swap(false, Ordering::Relaxed) {
                 if let Ok(fresh) = Self::read_key_names(kb, rows, cols, total) {
                     names = fresh;
+                }
+            }
+
+            if self.calibration_dirty.swap(false, Ordering::Relaxed) {
+                if let Ok(fresh) = kb.read_calibration_status() {
+                    calibration = fresh;
                 }
             }
 
@@ -1435,6 +1456,11 @@ impl Sampler {
                 window_start = Instant::now();
                 window_count = 0;
                 profiles = available_profiles(&self.profile_dir);
+                if pace == Pace::Live {
+                    if let Ok(fresh) = kb.read_calibration_status() {
+                        calibration = fresh;
+                    }
+                }
             }
 
             let cur_focus = self
@@ -1452,9 +1478,10 @@ impl Sampler {
 
             let travel_now: Vec<u16> = keys.iter().map(|k| shown_travel(k.mm)).collect();
             let meta_now = (hz.round() as u32, active_prof.clone());
-            let changed = travel_now != shown || meta_now != shown_meta;
+            let changed = travel_now != shown || meta_now != shown_meta || calibration != shown_cal;
             shown = travel_now;
             shown_meta = meta_now;
+            shown_cal = calibration.clone();
 
             {
                 let mut snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());

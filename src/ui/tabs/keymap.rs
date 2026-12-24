@@ -7,7 +7,8 @@ use crate::ui::picker::{draw_categorized_picker, PickCategory};
 use crate::ui::state::SharedViewRefs;
 use crate::ui::tabs::TabAction;
 use crate::ui::theme::{
-    primary_btn, segment_btn, BORDER, GOOD, INK_2, INK_3, LAYER_NAMES, PANEL_BG, WARN,
+    primary_btn, primary_btn_enabled, segment_btn, BORDER, GOOD, INK_2, INK_3, LAYER_NAMES,
+    PANEL_BG, WARN,
 };
 
 pub fn draw(
@@ -19,9 +20,11 @@ pub fn draw(
 ) {
     let cols = shared.config.map(|c| c.cols).unwrap_or(15);
     let board_name = shared.config.map(|c| c.board.as_str()).unwrap_or("");
+    let product_string = shared.config.and_then(|c| c.product_string.as_deref());
+    let writes_allowed = shared.config.map(|c| c.writes_allowed).unwrap_or(false);
     let editing = shared.editing_name.unwrap_or("");
 
-    // One-click repair banner when any layer holds legacy dead RGB keycodes (0x7800..=0x780A)
+    // One-click repair banner when any layer or saved profile holds legacy dead RGB keycodes (0x7800..=0x780A)
     let legacy_rgb_count: usize = shared
         .config
         .map(|cfg| {
@@ -33,7 +36,33 @@ pub fn draw(
                 .count()
         })
         .unwrap_or(0);
-    if legacy_rgb_count > 0 {
+    let profile_legacy_rgb_count: usize = shared
+        .edit_doc
+        .and_then(|p| p.keymap_hex.as_deref())
+        .and_then(|h| hex::decode(h).ok())
+        .map(|bytes| {
+            bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .filter(|c| is_legacy_rgb(u16::from_be_bytes([c[0], c[1]])))
+                .count()
+        })
+        .unwrap_or(0);
+    if legacy_rgb_count > 0 || profile_legacy_rgb_count > 0 {
+        let banner_msg = if legacy_rgb_count > 0 {
+            format!(
+                "Found {legacy_rgb_count} legacy RGB key{} (0x7800-0x780A) that this keyboard ignores. Repair updates the board and saved profiles.",
+                if legacy_rgb_count == 1 { "" } else { "s" }
+            )
+        } else {
+            format!(
+                "Found {profile_legacy_rgb_count} legacy RGB key{} (0x7800-0x780A) in {editing}'s saved keymap. Repair updates saved profiles.",
+                if profile_legacy_rgb_count == 1 { "" } else { "s" }
+            )
+        };
+        let locked_tip =
+            "Writing is locked on this board. Enable writing in the Device tab to repair RGB keys.";
         egui::Frame::new()
             .fill(Color32::from_rgba_unmultiplied(251, 146, 60, 24))
             .stroke(Stroke::new(1.0_f32, WARN))
@@ -44,16 +73,11 @@ pub fn draw(
                     let (dot, _) =
                         ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
                     ui.painter().circle_filled(dot.center(), 3.5, WARN);
-                    ui.label(
-                        RichText::new(format!(
-                            "Found {legacy_rgb_count} legacy RGB key{} (0x7800-0x780A) that this keyboard ignores. Repair updates the board and saved profiles.",
-                            if legacy_rgb_count == 1 { "" } else { "s" }
-                        ))
-                        .color(INK_2)
-                        .size(12.5),
-                    );
+                    ui.label(RichText::new(banner_msg).color(INK_2).size(12.5));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if primary_btn(ui, "Repair RGB keys").clicked() {
+                        let resp = primary_btn_enabled(ui, writes_allowed, "Repair RGB keys")
+                            .on_disabled_hover_text(locked_tip);
+                        if resp.clicked() {
                             actions.push(TabAction::RepairLegacyRgb);
                         }
                     });
@@ -153,9 +177,14 @@ pub fn draw(
 
     ui.add_space(10.0);
     let macros = shared.config.map(|c| c.macros.as_slice()).unwrap_or(&[]);
-    if let Some(kc) =
-        draw_categorized_picker(ui, pick_cat, macros, shared.show_lighting, board_name)
-    {
+    if let Some(kc) = draw_categorized_picker(
+        ui,
+        pick_cat,
+        macros,
+        shared.show_lighting,
+        board_name,
+        product_string,
+    ) {
         if let Some(&key_idx) = shared.sel.iter().next() {
             let row = key_idx / cols;
             let col = key_idx % cols;

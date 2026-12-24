@@ -581,7 +581,6 @@ pub fn guess_cols(product_string: Option<&str>) -> usize {
     }
     let bytes = upper.as_bytes();
     let mut i = 0;
-    let mut saw_65_68 = false;
     while i < bytes.len() {
         if bytes[i].is_ascii_digit() {
             let start = i;
@@ -590,18 +589,14 @@ pub fn guess_cols(product_string: Option<&str>) -> usize {
             }
             match &upper[start..i] {
                 "60" | "63" => return 14,
-                "65" | "68" => saw_65_68 = true,
+                "65" | "68" => return 15,
                 _ => {}
             }
         } else {
             i += 1;
         }
     }
-    if saw_65_68 {
-        15
-    } else {
-        default_board().cols
-    }
+    default_board().cols
 }
 
 pub fn describe(product_id: u16, product_string: Option<&str>) -> BoardSpec {

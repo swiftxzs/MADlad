@@ -16,9 +16,36 @@ pub fn draw(
     draft: &mut MacroDraft,
     actions: &mut Vec<TabAction>,
 ) {
-    // Capture keyboard events only when recording and no text field has focus.
+    // Capture keyboard events (including Ctrl/Shift/Alt transitions) only when
+    // recording and no text field has focus.
     if draft.recording && !ui.ctx().wants_keyboard_input() {
-        let events = ui.input(|i| i.events.clone());
+        let (cur_mods, events) = ui.input(|i| (i.modifiers, i.events.clone()));
+        let push_step = |draft: &mut MacroDraft, kind: &str, kc: u16| {
+            let now = Instant::now();
+            if let Some(prev) = draft.last_rec_at {
+                let dt = now.duration_since(prev).as_millis() as u32;
+                if !draft.steps.is_empty() && dt > 5 {
+                    draft.steps.push(MacroStep::delay(dt));
+                }
+            }
+            draft.last_rec_at = Some(now);
+            draft.steps.push(MacroStep::key(kind, kc));
+            draft.dirty = true;
+        };
+
+        // Note: on Windows `egui::Modifiers::command` mirrors `ctrl`; only track
+        // `ctrl`, `shift`, `alt` so LCtl is never double-emitted.
+        let prev_mods = draft.rec_modifiers;
+        let mod_pairs = [
+            (prev_mods.ctrl, cur_mods.ctrl, 0xE0u16),
+            (prev_mods.shift, cur_mods.shift, 0xE1u16),
+            (prev_mods.alt, cur_mods.alt, 0xE2u16),
+        ];
+        for (was, is, kc) in mod_pairs {
+            if !was && is {
+                push_step(draft, "down", kc);
+            }
+        }
         for ev in events {
             if let egui::Event::Key {
                 key,
@@ -27,23 +54,17 @@ pub fn draw(
                 ..
             } = ev
             {
-                let Some(kc) = egui_key_to_hid(key) else {
-                    continue;
-                };
-                let now = Instant::now();
-                if let Some(prev) = draft.last_rec_at {
-                    let dt = now.duration_since(prev).as_millis() as u32;
-                    if !draft.steps.is_empty() && dt > 5 {
-                        draft.steps.push(MacroStep::delay(dt));
-                    }
+                if let Some(kc) = egui_key_to_hid(key) {
+                    push_step(draft, if pressed { "down" } else { "up" }, kc);
                 }
-                draft.last_rec_at = Some(now);
-                draft
-                    .steps
-                    .push(MacroStep::key(if pressed { "down" } else { "up" }, kc));
-                draft.dirty = true;
             }
         }
+        for (was, is, kc) in mod_pairs {
+            if was && !is {
+                push_step(draft, "up", kc);
+            }
+        }
+        draft.rec_modifiers = cur_mods;
     }
 
     let macros: &[Vec<MacroStep>] = shared.config.map(|c| c.macros.as_slice()).unwrap_or(&[]);
@@ -81,6 +102,7 @@ pub fn draw(
                                     draft.steps = macros.get(i).cloned().unwrap_or_default();
                                     draft.recording = false;
                                     draft.last_rec_at = None;
+                                    draft.rec_modifiers = egui::Modifiers::NONE;
                                     draft.dirty = false;
                                 }
                             }
@@ -108,6 +130,11 @@ pub fn draw(
                     if rec_clicked {
                         draft.recording = !draft.recording;
                         draft.last_rec_at = None;
+                        draft.rec_modifiers = if draft.recording {
+                            ui.input(|i| i.modifiers)
+                        } else {
+                            egui::Modifiers::NONE
+                        };
                         actions.push(TabAction::Toast(
                             if draft.recording {
                                 "Recording — press keys, then click Stop recording".into()
@@ -137,7 +164,6 @@ pub fn draw(
                         };
                         let can_save = shared.snapshot.connected && !draft.recording;
                         if primary_btn_enabled(ui, can_save, save_lbl).clicked() {
-                            draft.dirty = false;
                             actions.push(TabAction::SaveMacroSlot {
                                 index: draft.selected_slot,
                                 steps: draft.steps.clone(),
@@ -274,9 +300,16 @@ pub fn draw(
                             }
                             kind => {
                                 if let Some(kc) = parse_key(&draft.add_key_text) {
-                                    draft.steps.push(MacroStep::key(kind, kc));
-                                    draft.add_key_text.clear();
-                                    draft.dirty = true;
+                                    if kc == 0 || (kc > 0xFF && (kc & 0xFF) == 0) {
+                                        actions.push(TabAction::Toast(
+                                            "Keycode 0x00 cannot be used in macro steps".into(),
+                                            true,
+                                        ));
+                                    } else {
+                                        draft.steps.push(MacroStep::key(kind, kc));
+                                        draft.add_key_text.clear();
+                                        draft.dirty = true;
+                                    }
                                 } else {
                                     actions
                                         .push(TabAction::Toast("Unrecognized key name or code".into(), true));

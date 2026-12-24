@@ -249,6 +249,8 @@ struct MockKeyboard {
 }
 
 struct MockState {
+    rows: usize,
+    cols: usize,
     keymap: Vec<u8>,
     macros: Vec<u8>,
     actuation: Vec<f32>,
@@ -260,7 +262,11 @@ struct MockState {
     feature: crate::features::KeyboardFeature,
     game_mode: u8,
     bottom_optimize: u8,
+    advanced_keys: Vec<crate::features::AdvancedKey>,
     sent_flash_ops: Vec<(u8, u8)>,
+    actuation_read_packets: usize,
+    rt_read_packets: usize,
+    keymap_read_packets: usize,
     save_lighting_calls: usize,
     pending_reply: Option<[u8; crate::protocol::REPORT_SIZE]>,
 }
@@ -270,6 +276,8 @@ impl MockKeyboard {
         let total = rows * cols;
         Self {
             state: std::sync::Mutex::new(MockState {
+                rows,
+                cols,
                 keymap: vec![0x00; 4 * total * 2],
                 macros: vec![0x00; 64],
                 actuation: vec![1.5; total],
@@ -291,7 +299,13 @@ impl MockKeyboard {
                 feature: crate::features::KeyboardFeature::default(),
                 game_mode: 0,
                 bottom_optimize: 0,
+                advanced_keys: (0..16)
+                    .map(|i| crate::features::AdvancedKey::empty(i as u8))
+                    .collect(),
                 sent_flash_ops: Vec::new(),
+                actuation_read_packets: 0,
+                rt_read_packets: 0,
+                keymap_read_packets: 0,
                 save_lighting_calls: 0,
                 pending_reply: None,
             }),
@@ -302,8 +316,9 @@ impl MockKeyboard {
 impl crate::device::HidTransport for MockKeyboard {
     fn write_report(&self, data: &[u8]) -> Result<usize, String> {
         use crate::protocol::{
-            travel_bytes, Cmd, Vendor, BULK_FLASH_OP_AT, BULK_OFFSET_AT, BULK_READ_DATA_AT,
-            BULK_SIZE_AT, CUSTOM_CHANNEL, KNOWN_PROTOCOL_VERSION, REPORT_SIZE,
+            travel_bytes, travel_from_bytes, AdvancedKeyMode, Cmd, SubField, Vendor,
+            BULK_FLASH_OP_AT, BULK_OFFSET_AT, BULK_READ_DATA_AT, BULK_SIZE_AT, BULK_WRITE_DATA_AT,
+            CUSTOM_CHANNEL, KNOWN_PROTOCOL_VERSION, REPORT_SIZE,
         };
         let pkt = &data[1..1 + REPORT_SIZE];
         let mut st = self.state.lock().unwrap();
@@ -315,18 +330,32 @@ impl crate::device::HidTransport for MockKeyboard {
                 reply[1] = hi;
                 reply[2] = lo;
             }
+            Some(Cmd::DynamicKeymapMacroGetCount) => {
+                reply[1] = 16;
+            }
             Some(Cmd::DynamicKeymapMacroGetBufferSize) => {
                 let [hi, lo] = (st.macros.len() as u16).to_be_bytes();
                 reply[1] = hi;
                 reply[2] = lo;
             }
             Some(Cmd::DynamicKeymapGetBuffer) => {
+                st.keymap_read_packets += 1;
                 let off = u16::from_be_bytes([pkt[1], pkt[2]]) as usize;
                 let sz = pkt[3] as usize;
                 reply[1..4].copy_from_slice(&pkt[1..4]);
                 let end = (off + sz).min(st.keymap.len());
                 if off < end {
                     reply[4..4 + (end - off)].copy_from_slice(&st.keymap[off..end]);
+                }
+            }
+            Some(Cmd::DynamicKeymapSetKeycode) => {
+                let layer = pkt[1] as usize;
+                let row = pkt[2] as usize;
+                let col = pkt[3] as usize;
+                let off = ((layer * st.rows + row) * st.cols + col) * 2;
+                if off + 1 < st.keymap.len() {
+                    st.keymap[off] = pkt[4];
+                    st.keymap[off + 1] = pkt[5];
                 }
             }
             Some(Cmd::DynamicKeymapMacroGetBuffer) => {
@@ -360,6 +389,7 @@ impl crate::device::HidTransport for MockKeyboard {
                 reply[2] = pkt[2];
                 match Vendor::from_u8(pkt[2]) {
                     Some(Vendor::BufferTogTh) => {
+                        st.actuation_read_packets += 1;
                         let off = u16::from_be_bytes([pkt[BULK_OFFSET_AT], pkt[BULK_OFFSET_AT + 1]])
                             as usize;
                         let count = pkt[BULK_SIZE_AT] as usize;
@@ -371,6 +401,7 @@ impl crate::device::HidTransport for MockKeyboard {
                         }
                     }
                     Some(Vendor::BufferRt) => {
+                        st.rt_read_packets += 1;
                         let off = u16::from_be_bytes([pkt[BULK_OFFSET_AT], pkt[BULK_OFFSET_AT + 1]])
                             as usize;
                         let count = pkt[BULK_SIZE_AT] as usize;
@@ -410,7 +441,22 @@ impl crate::device::HidTransport for MockKeyboard {
                     Some(Vendor::GameMode) => reply[3] = st.game_mode,
                     Some(Vendor::BottomOptimizeSwitch) => reply[3] = st.bottom_optimize,
                     Some(Vendor::Rs) => {
-                        // Return inactive advanced key slot.
+                        let idx = pkt[6] as usize;
+                        if let Some(ak) = st.advanced_keys.get(idx) {
+                            reply[6] = ak.index;
+                            reply[7] = ak.mode_enum() as u8;
+                            reply[8] = ak.id;
+                            let [hi, lo] = ak.rs_apc_lv.to_be_bytes();
+                            reply[9] = hi;
+                            reply[10] = lo;
+                            reply[11] = ak.gapc_sw;
+                            reply[12] = ak.rt_sw;
+                            reply[13] = ak.key1_row;
+                            reply[14] = ak.key1_col;
+                            reply[15] = ak.key2_row;
+                            reply[16] = ak.key2_col;
+                            reply[17] = ak.layer;
+                        }
                     }
                     _ => {}
                 }
@@ -419,8 +465,73 @@ impl crate::device::HidTransport for MockKeyboard {
                 reply[1] = CUSTOM_CHANNEL;
                 reply[2] = pkt[2];
                 match Vendor::from_u8(pkt[2]) {
-                    Some(Vendor::BufferTogTh) | Some(Vendor::BufferRt) => {
+                    Some(Vendor::OneTogTh) => {
+                        let row = pkt[3] as usize;
+                        let col = pkt[4] as usize;
+                        let mm = travel_from_bytes(&pkt[5..7]);
+                        let idx = row * st.cols + col;
+                        if idx < st.actuation.len() {
+                            st.actuation[idx] = mm;
+                        }
+                    }
+                    Some(Vendor::BufferTogTh) => {
                         st.sent_flash_ops.push((pkt[2], pkt[BULK_FLASH_OP_AT]));
+                        let off = u16::from_be_bytes([pkt[BULK_OFFSET_AT], pkt[BULK_OFFSET_AT + 1]])
+                            as usize;
+                        let count = pkt[BULK_SIZE_AT] as usize;
+                        for i in 0..count {
+                            let mm = travel_from_bytes(
+                                &pkt[BULK_WRITE_DATA_AT + i * 2..BULK_WRITE_DATA_AT + i * 2 + 2],
+                            );
+                            if off + i < st.actuation.len() {
+                                st.actuation[off + i] = mm;
+                            }
+                        }
+                    }
+                    Some(Vendor::BufferRt) => {
+                        st.sent_flash_ops.push((pkt[2], pkt[BULK_FLASH_OP_AT]));
+                        let off = u16::from_be_bytes([pkt[BULK_OFFSET_AT], pkt[BULK_OFFSET_AT + 1]])
+                            as usize;
+                        let count = pkt[BULK_SIZE_AT] as usize;
+                        for i in 0..count {
+                            let b = BULK_WRITE_DATA_AT + i * 5;
+                            let en = pkt[b] != 0;
+                            let rel = travel_from_bytes(&pkt[b + 1..b + 3]);
+                            let prs = travel_from_bytes(&pkt[b + 3..b + 5]);
+                            if off + i < st.rt.len() {
+                                st.rt[off + i] = (en, rel, prs);
+                            }
+                        }
+                    }
+                    Some(Vendor::Rs) if pkt[5] == SubField::Set as u8 => {
+                        let idx = pkt[6] as usize;
+                        let mode =
+                            AdvancedKeyMode::from_u8(pkt[7]).unwrap_or(AdvancedKeyMode::None);
+                        let ak = crate::features::AdvancedKey {
+                            index: idx as u8,
+                            mode: mode.as_str().to_string(),
+                            id: pkt[8],
+                            rs_apc_lv: u16::from_be_bytes([pkt[9], pkt[10]]),
+                            gapc_sw: pkt[11],
+                            rt_sw: pkt[12],
+                            key1_row: pkt[13],
+                            key1_col: pkt[14],
+                            key2_row: pkt[15],
+                            key2_col: pkt[16],
+                            layer: pkt[17],
+                        };
+                        if idx < st.advanced_keys.len() {
+                            st.advanced_keys[idx] = ak.clone();
+                        }
+                        // Simulate firmware bug: writing an advanced key resets actuation on
+                        // its bound keys to 2.00 mm until actuation is re-written.
+                        let cols = st.cols;
+                        for (r, c) in [(ak.key1_row, ak.key1_col), (ak.key2_row, ak.key2_col)] {
+                            let k = (r as usize) * cols + (c as usize);
+                            if k < st.actuation.len() {
+                                st.actuation[k] = 2.0;
+                            }
+                        }
                     }
                     Some(Vendor::SaveLamplight) => {
                         st.save_lighting_calls += 1;
@@ -559,7 +670,7 @@ fn apply_plan_persist_commits_full_live_rt_actuation_and_lighting_even_when_diff
     );
 
     // Executing with persist=true must still commit full actuation + RT + lighting to flash!
-    plan.execute(&kb, true).unwrap();
+    plan.execute(&mut kb, true).unwrap();
     let st = mock.state.lock().unwrap();
     let act_ops: Vec<u8> = st
         .sent_flash_ops
@@ -983,7 +1094,7 @@ fn backup_restore_checks_color_bounds_tolerance_and_persists_to_flash() {
 
     let spec = crate::devices::default_board();
     let mock = Arc::new(MockKeyboard::new(spec.rows, spec.cols));
-    let kb = Mad68::from_transport(
+    let mut kb = Mad68::from_transport(
         Box::new(SharedMockTransport(Arc::clone(&mock))),
         OpenOptions {
             writes: true,
@@ -1019,7 +1130,7 @@ fn backup_restore_checks_color_bounds_tolerance_and_persists_to_flash() {
     assert_eq!(changes.actuation.len(), 1);
     assert!(changes.key_colors.is_some());
 
-    apply_restore(&kb, &changes).unwrap();
+    apply_restore(&mut kb, &changes).unwrap();
     let st = mock.state.lock().unwrap();
     let ops: Vec<u8> = st.sent_flash_ops.iter().map(|&(_, op)| op).collect();
     assert!(
@@ -1068,4 +1179,396 @@ fn board_names_contain_no_escaped_spaces() {
     let b2 = crate::devices::lookup(0x10BC).unwrap();
     assert_eq!(b2.name, "MAD 60 Pro");
     assert!(!b2.verified);
+}
+
+#[test]
+fn profile_plan_reapplies_actuation_for_advanced_keys_and_persist_skips_volatile_pass() {
+    use crate::device::{Mad68, OpenOptions};
+    use crate::devices::default_board;
+    use crate::features::AdvancedKey;
+    use crate::protocol::{FlashOp, Vendor};
+    use std::sync::Arc;
+
+    let spec = default_board();
+    let mock = Arc::new(MockKeyboard::new(spec.rows, spec.cols));
+    let mut kb = Mad68::from_transport(
+        Box::new(SharedMockTransport(Arc::clone(&mock))),
+        OpenOptions {
+            writes: true,
+            ..Default::default()
+        },
+        spec.clone(),
+    );
+
+    // Profile actuation (1.50 mm) already matches device, ONLY advanced_keys differs!
+    let mut prof = default_profile("SOCD");
+    prof.light = Some(mock.state.lock().unwrap().light.clone());
+    prof.key_colors = None;
+    prof.performance = None;
+    prof.advanced_keys = Some(vec![AdvancedKey {
+        index: 0,
+        mode: "SOCD".into(),
+        id: 0,
+        rs_apc_lv: 30,
+        gapc_sw: 0,
+        rt_sw: 1,
+        key1_row: 2,
+        key1_col: 1,
+        key2_row: 2,
+        key2_col: 3,
+        layer: 0,
+    }]);
+
+    let plan = prof.plan(&mut kb, false).unwrap();
+    assert_eq!(plan.actuation_changes, 0);
+    assert_eq!(plan.advanced_keys.len(), 1);
+    assert!(
+        plan.actuation.is_some(),
+        "plan must force actuation re-write whenever advanced_keys is non-empty"
+    );
+
+    // Also test direct persist=true skips redundant volatile pass & readback for Some(actuation)
+    // and Some(rapid_trigger), while restoring bound keys after write_advanced_key!
+    prof.rapid_trigger.default.enabled = true;
+    let plan2 = prof.plan(&mut kb, false).unwrap();
+    assert!(plan2.actuation.is_some());
+    assert!(plan2.rapid_trigger.is_some());
+
+    {
+        let mut st = mock.state.lock().unwrap();
+        st.sent_flash_ops.clear();
+        st.actuation_read_packets = 0;
+        st.rt_read_packets = 0;
+    }
+
+    plan2.execute(&mut kb, true).unwrap();
+
+    let st = mock.state.lock().unwrap();
+    assert_eq!(
+        st.actuation_read_packets, 0,
+        "persist=true should not read back actuation when plan.actuation is Some"
+    );
+    assert_eq!(
+        st.rt_read_packets, 0,
+        "persist=true should not read back rapid trigger when plan.rapid_trigger is Some"
+    );
+    let act_ops: Vec<u8> = st
+        .sent_flash_ops
+        .iter()
+        .filter(|&&(v, _)| v == Vendor::BufferTogTh as u8)
+        .map(|&(_, op)| op)
+        .collect();
+    assert_eq!(
+        act_ops.first().copied(),
+        Some(FlashOp::Erase as u8),
+        "first actuation bulk write on persist=true must be Erase (no prior volatile pass)"
+    );
+    assert_eq!(act_ops.last().copied(), Some(FlashOp::Write as u8));
+    // Bound keys (2,1) and (2,3) were reset to 2.0 by mock firmware on Rs Set, and must
+    // be restored back to 1.50 mm by the subsequent actuation bulk write!
+    assert!((st.actuation[2 * spec.cols + 1] - 1.5).abs() < 1e-4);
+    assert!((st.actuation[2 * spec.cols + 3] - 1.5).abs() < 1e-4);
+}
+
+#[test]
+fn backup_restore_reapplies_actuation_when_advanced_keys_change() {
+    use crate::backup::{apply_restore, emergency_backup, plan_restore};
+    use crate::device::{Mad68, OpenOptions};
+    use crate::features::AdvancedKey;
+    use std::sync::Arc;
+
+    let spec = crate::devices::default_board();
+    let mock = Arc::new(MockKeyboard::new(spec.rows, spec.cols));
+    let mut kb = Mad68::from_transport(
+        Box::new(SharedMockTransport(Arc::clone(&mock))),
+        OpenOptions {
+            writes: true,
+            ..Default::default()
+        },
+        spec.clone(),
+    );
+
+    let dir = std::env::temp_dir().join(format!("madlad-ak-bk-test-{}", std::process::id()));
+    let path = emergency_backup(&kb, &dir).unwrap();
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    // Actuation matches live board (all 1.5 mm), only advanced_keys[0] differs.
+    json["advanced_keys"][0] = serde_json::to_value(AdvancedKey {
+        index: 0,
+        mode: "RS".into(),
+        id: 0,
+        rs_apc_lv: 30,
+        gapc_sw: 0,
+        rt_sw: 1,
+        key1_row: 2,
+        key1_col: 1,
+        key2_row: 2,
+        key2_col: 3,
+        layer: 0,
+    })
+    .unwrap();
+
+    let changes = plan_restore(&kb, &json).unwrap();
+    assert_eq!(changes.advanced_keys.len(), 1);
+    assert_eq!(
+        changes.actuation.len(),
+        spec.total_keys(),
+        "plan_restore must include full backup actuation table when advanced_keys changes"
+    );
+
+    apply_restore(&mut kb, &changes).unwrap();
+    let st = mock.state.lock().unwrap();
+    assert!(
+        (st.actuation[2 * spec.cols + 1] - 1.5).abs() < 1e-4
+            && (st.actuation[2 * spec.cols + 3] - 1.5).abs() < 1e-4,
+        "apply_restore must restore bound-key actuation after write_advanced_key"
+    );
+}
+
+#[test]
+fn keymap_mask_ignores_kc_trns_and_read_full_config_avoids_duplicate_keymap_read() {
+    use crate::device::{Mad68, OpenOptions};
+    use crate::devices::default_board;
+    use crate::sampler::read_full_config;
+    use std::sync::Arc;
+
+    let spec = default_board();
+    let mock = Arc::new(MockKeyboard::new(spec.rows, spec.cols));
+    {
+        let mut st = mock.state.lock().unwrap();
+        // Real key at slot 0 (layer 0 = 0x0004 'A').
+        st.keymap[1] = 0x04;
+        // Absent ANSI slot 32 (row 2, col 2) has KC_TRNS (0x0001) on layer 1.
+        let l1_base = spec.total_keys() * 2;
+        st.keymap[l1_base + 32 * 2 + 1] = 0x01;
+    }
+
+    let mut kb = Mad68::from_transport(
+        Box::new(SharedMockTransport(Arc::clone(&mock))),
+        OpenOptions {
+            writes: true,
+            ..Default::default()
+        },
+        spec.clone(),
+    );
+
+    let km_mask = kb.keymap_mask(None).unwrap();
+    assert!(km_mask[0], "0x0004 must be treated as populated");
+    assert!(
+        !km_mask[32],
+        "0x0001 (KC_TRNS) must NOT be treated as populated"
+    );
+
+    // read_full_config should read the keymap buffer only once (not a second time in populated_mask).
+    mock.state.lock().unwrap().keymap_read_packets = 0;
+    let cfg = read_full_config(&mut kb).unwrap();
+    let expected_packets = kb.keymap_size().div_ceil(28);
+    assert_eq!(
+        mock.state.lock().unwrap().keymap_read_packets,
+        expected_packets,
+        "read_full_config must reuse already-read keymap for populated_mask"
+    );
+    assert!(cfg.populated[0]);
+    assert!(!cfg.populated[32]);
+
+    // Writing a keycode on slot 32 must invalidate populated_cache so the next read sees it.
+    kb.write_keycode(0, 2, 2, 0x0006).unwrap();
+    let refreshed = kb.populated_mask();
+    assert!(
+        refreshed[32],
+        "write_keycode must invalidate populated_cache"
+    );
+}
+
+#[test]
+fn switcher_reconnect_settle_backoff_reset_and_verified_vs_restored() {
+    use crate::device::{Mad68, OpenOptions};
+    use crate::devices::default_board;
+    use crate::switcher::Switcher;
+    use std::time::{Duration, Instant};
+
+    let dir = std::env::temp_dir().join(format!("madlad-sw-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut prof = default_profile("Gaming");
+    prof.key_colors = None;
+    prof.light = None;
+    prof.advanced_keys = None;
+    prof.performance = None;
+    prof.save(&dir.join("Gaming.json")).unwrap();
+
+    let sw = Switcher::new(
+        dir.clone(),
+        dir.join("switcher.json"),
+        dir.join("switcher.log"),
+        false,
+    );
+    sw.set_active_profile_hint(Some("Gaming".into()));
+
+    let t0 = Instant::now();
+    // Connected initially -> disconnected -> backoff accumulates -> reconnects.
+    assert!(!sw.step_connection_for_test(t0, true, 1));
+    assert!(!sw.step_connection_for_test(t0 + Duration::from_secs(1), false, 1));
+    sw.set_backoff_for_test(Some(t0 + Duration::from_secs(60)), 3);
+
+    // Reconnect detected: must reset backoff immediately and schedule RECONNECT_SETTLE (1s).
+    let t_reconn = t0 + Duration::from_secs(2);
+    assert!(!sw.step_connection_for_test(t_reconn, true, 2));
+    let (restore_at, retry_after, failures) = sw.state_for_test();
+    assert!(restore_at.is_some(), "reconnect must arm settle window");
+    assert!(
+        retry_after.is_none() && failures == 0,
+        "reconnect must reset retry backoff"
+    );
+
+    // Before 1s settle window elapses: not ready, and poll_once returns None early.
+    assert!(!sw.step_connection_for_test(t_reconn + Duration::from_millis(500), true, 2));
+    assert!(sw.poll_once().is_none());
+
+    // Once settle window elapses: ready to restore!
+    assert!(sw.step_connection_for_test(t_reconn + Duration::from_secs(1), true, 2));
+
+    // Board already matches Gaming (1.50 mm) -> "verified after reconnect" with 0 writes.
+    let spec = default_board();
+    let mock = std::sync::Arc::new(MockKeyboard::new(spec.rows, spec.cols));
+    let mut kb = Mad68::from_transport(
+        Box::new(SharedMockTransport(std::sync::Arc::clone(&mock))),
+        OpenOptions {
+            writes: true,
+            ..Default::default()
+        },
+        spec,
+    );
+    let ev_match = sw.restore_after_reconnect_on_kb_for_test(&mut kb).unwrap();
+    assert!(ev_match.ok);
+    assert_eq!(ev_match.writes, 0);
+    assert_eq!(ev_match.note, "verified after reconnect");
+
+    // Mutate board actuation so it differs -> "restored after reconnect" with >0 writes.
+    mock.state.lock().unwrap().actuation[0] = 0.40;
+    let ev_diff = sw.restore_after_reconnect_on_kb_for_test(&mut kb).unwrap();
+    assert!(ev_diff.ok);
+    assert!(ev_diff.writes > 0);
+    assert_eq!(ev_diff.note, "restored after reconnect");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keycode_names_layer_ranges_disambiguation_and_parse_key_roundtrip() {
+    use crate::keycodes::{
+        basic_name, kc_name, kc_title, parse_key, EXPAND_KEYS, RGB_KEYS, SIDE_KEYS, SYSTEM_KEYS,
+    };
+
+    assert_eq!(basic_name(0x00), Some("XXXX"));
+    assert_eq!(basic_name(0x01), Some("----"));
+    assert_eq!(kc_name(0x0000), "");
+    assert_eq!(kc_name(0x0001), "Trans");
+    assert_eq!(parse_key("Trans"), Some(0x0001));
+    assert_eq!(parse_key("----"), Some(0x0001));
+    assert_eq!(parse_key("None"), Some(0x0000));
+    assert_eq!(parse_key("XXXX"), Some(0x0000));
+
+    // Disambiguated legends
+    assert_eq!(kc_name(0xBD), "ScrBr+");
+    assert_eq!(kc_name(0xBE), "ScrBr-");
+    assert_eq!(kc_name(0x7827), "Bri+");
+    assert_eq!(kc_name(0x7828), "Bri-");
+    assert_eq!(kc_name(0xB6), "WBack");
+    assert_eq!(kc_name(0x2A), "Back");
+    assert_eq!(kc_name(0xB5), "WHome");
+    assert_eq!(kc_name(0x4A), "Home");
+
+    // All 5 layer ranges in kc_name & kc_title
+    for (kc, expect_name) in [
+        (0x5201, "TO(1)"),
+        (0x5221, "Fn1"),
+        (0x5242, "DF(2)"),
+        (0x5263, "TG(3)"),
+        (0x5281, "OSL(1)"),
+    ] {
+        assert_eq!(kc_name(kc), expect_name);
+        assert!(
+            !kc_title(kc).starts_with("0x"),
+            "missing title for {kc:#06x}"
+        );
+        assert_eq!(parse_key(&kc_name(kc)), Some(kc));
+    }
+
+    // Round-trip every kc_name output across basic, F13-F24, modifiers, media/mouse, special tables, and macros.
+    let mut sample_codes: Vec<u16> = (0x01..=0x73)
+        .chain(0xA5..=0xBE)
+        .chain([0xC1, 0xC2])
+        .chain(0xCD..=0xDC)
+        .chain(0xE0..=0xE7)
+        .chain(0x7700..=0x770F)
+        .chain([0x7825, 0x7826])
+        .collect();
+    for sk in RGB_KEYS
+        .iter()
+        .chain(SIDE_KEYS.iter())
+        .chain(EXPAND_KEYS.iter())
+        .chain(SYSTEM_KEYS.iter())
+    {
+        sample_codes.push(sk.keycode);
+    }
+    for kc in sample_codes {
+        if kc == 0x0000 {
+            continue;
+        }
+        let name = kc_name(kc);
+        if name.starts_with("0x") {
+            continue;
+        }
+        assert_eq!(
+            parse_key(&name),
+            Some(kc),
+            "parse_key({name:?}) failed to round-trip keycode {kc:#06x}"
+        );
+    }
+}
+
+#[test]
+fn build_layout_requires_five_rows_guess_cols_precedence_and_brightness_clamp() {
+    use crate::device::{Mad68, OpenOptions};
+    use crate::devices::{default_board, guess_cols};
+    use crate::features::LightInfo;
+    use crate::protocol::BRIGHTNESS_MAX;
+    use crate::ui::keyboard::build_layout;
+
+    // Non-5-row board must not use 60%/65% fit_layout tables.
+    let (grid, guessed) = build_layout(4, 15, &[true; 60]);
+    assert!(!guessed);
+    assert_eq!(grid.len(), 4);
+    assert_eq!(grid[0].len(), 15);
+
+    // "68" before "60" must return 15 immediately.
+    assert_eq!(guess_cols(Some("MAD68 60Hz")), 15);
+    assert_eq!(guess_cols(Some("NANO68_60")), 15);
+
+    // Profile::plan clamps brightness > BRIGHTNESS_MAX (210) so it matches a board at 210.
+    let spec = default_board();
+    let mock = std::sync::Arc::new(MockKeyboard::new(spec.rows, spec.cols));
+    mock.state.lock().unwrap().light.brightness = BRIGHTNESS_MAX;
+    let mut kb = Mad68::from_transport(
+        Box::new(SharedMockTransport(std::sync::Arc::clone(&mock))),
+        OpenOptions::default(),
+        spec,
+    );
+    let mut prof = default_profile("Bright");
+    prof.light = Some(LightInfo {
+        brightness: 255,
+        ..mock.state.lock().unwrap().light.clone()
+    });
+    prof.key_colors = None;
+    prof.advanced_keys = None;
+    prof.performance = None;
+    let plan = prof.plan(&mut kb, false).unwrap();
+    assert!(
+        plan.light.is_none(),
+        "brightness 255 should clamp to BRIGHTNESS_MAX (210) and match live board"
+    );
 }

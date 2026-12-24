@@ -21,9 +21,9 @@ use crate::protocol::{
     DEFAULT_EFFECT_SPEED, DEFAULT_LED_CHANNEL_GAIN,
 };
 use crate::sampler::{
-    build_and_save_diagnostic_report, device_identity, keymap_overview, read_full_config,
-    read_onboard, write_onboard, DeviceIdentity, FullConfig, KeymapOverview, OnboardState, Sampler,
-    Snapshot,
+    build_and_save_diagnostic_report, clear_onboard, device_identity, keymap_overview,
+    read_full_config, read_onboard, write_onboard, DeviceIdentity, FullConfig, KeymapOverview,
+    OnboardState, Sampler, Snapshot,
 };
 use crate::settings::{set_start_at_login, AppSettings};
 use crate::switcher::{
@@ -494,6 +494,7 @@ impl OpenMadApp {
                     Ok(msg) => {
                         self.toasts.push(msg, false);
                         self.modal = ModalState::None;
+                        self.onboard = read_onboard();
                         self.sampler.refresh_keymap();
                         self.reload_config();
                     }
@@ -520,8 +521,19 @@ impl OpenMadApp {
                 AsyncEvent::Toast(msg, bad) => {
                     self.toasts.push(msg, bad);
                 }
+                AsyncEvent::MacroSlotSaved(saved_idx) => {
+                    if self.macro_draft.selected_slot == saved_idx {
+                        self.macro_draft.dirty = false;
+                    }
+                }
                 AsyncEvent::RefreshProfilesAndConfig => {
                     self.refresh_profiles();
+                    if let Some(ref name) = self.editing_name {
+                        let path = self.profile_dir.join(format!("{name}.json"));
+                        if let Ok(prof) = Profile::load(&path) {
+                            self.edit_doc = Some(prof);
+                        }
+                    }
                     self.reload_config();
                 }
             }
@@ -735,6 +747,67 @@ impl OpenMadApp {
                     );
                 }
                 TabAction::SaveLightingFlash => {
+                    // Flush any dirty color draft edits before saving lighting to flash.
+                    let use_col = effect_meta(self.light_draft.effect)
+                        .map(|m| m.uses_color)
+                        .unwrap_or(true);
+                    if self.light_draft.dirty && use_col && self.editing_name.is_some() {
+                        self.light_draft.dirty = false;
+                        let li = LightInfo {
+                            effect: self.light_draft.effect,
+                            speed: if self.light_draft.speed >= 1 {
+                                self.light_draft.speed
+                            } else {
+                                DEFAULT_EFFECT_SPEED
+                            },
+                            r: self.light_draft.r,
+                            g: self.light_draft.g,
+                            b: self.light_draft.b,
+                            brightness: self.light_draft.brightness.min(BRIGHTNESS_MAX),
+                        };
+                        if self.light_draft.effect == 1 {
+                            let cols = self.config.as_ref().map(|c| c.cols).unwrap_or(15);
+                            let rows = self.config.as_ref().map(|c| c.rows).unwrap_or(5);
+                            let pop = self
+                                .config
+                                .as_ref()
+                                .map(|c| c.populated.as_slice())
+                                .unwrap_or(&[]);
+                            let keys: Vec<usize> = if self.sel.is_empty() {
+                                let (layout, _) = build_layout(rows, cols, pop);
+                                populated_indices(&layout, cols, pop).into_iter().collect()
+                            } else {
+                                self.sel.iter().copied().collect()
+                            };
+                            let rgb = [self.light_draft.r, self.light_draft.g, self.light_draft.b];
+                            self.save_and_apply_profile(
+                                move |prof, _| {
+                                    let mut fitted = fit_key_colors(
+                                        prof.key_colors.as_deref().unwrap_or(&[]),
+                                        rows,
+                                        cols,
+                                    );
+                                    for idx in keys {
+                                        if idx < fitted.len() {
+                                            fitted[idx] = rgb;
+                                        }
+                                    }
+                                    prof.key_colors = Some(fitted);
+                                    prof.light = Some(li);
+                                },
+                                true,
+                                None,
+                            );
+                        } else {
+                            self.save_and_apply_profile(
+                                move |prof, _| {
+                                    prof.light = Some(li);
+                                },
+                                true,
+                                None,
+                            );
+                        }
+                    }
                     let tx = self.async_tx.clone();
                     self.sampler.submit_async(
                         |kb| kb.save_lighting(),
@@ -823,18 +896,22 @@ impl OpenMadApp {
                     };
                 }
                 TabAction::CalibrationFinish => {
+                    let samp = Arc::clone(&self.sampler);
                     let tx = self.async_tx.clone();
                     self.sampler.submit_async(
-                        |kb| {
+                        move |kb| {
                             kb.with_dangerous_override(|kb| {
                                 kb.vendor_set(crate::protocol::Vendor::CalibrationFinish, &[])
                             })?;
+                            kb.invalidate_populated_cache();
+                            samp.refresh_calibration();
                             Ok(())
                         },
                         move |res| match res {
                             Ok(()) => {
                                 let _ = tx
                                     .send(AsyncEvent::Toast("calibration finished".into(), false));
+                                let _ = tx.send(AsyncEvent::RefreshProfilesAndConfig);
                             }
                             Err(e) => {
                                 let _ = tx.send(AsyncEvent::Toast(e, true));
@@ -1050,6 +1127,7 @@ impl OpenMadApp {
                         move |kb| kb.write_macro_slot(index, steps),
                         move |res| match res {
                             Ok(()) => {
+                                let _ = tx.send(AsyncEvent::MacroSlotSaved(index));
                                 let _ = tx.send(AsyncEvent::Toast(
                                     format!("M{} written to the keyboard", index + 1),
                                     false,
@@ -1471,12 +1549,14 @@ impl OpenMadApp {
                 self.modal = ModalState::None;
                 match purpose {
                     TypedConfirmPurpose::CalibrateStart => {
+                        let samp = Arc::clone(&self.sampler);
                         let tx = self.async_tx.clone();
                         self.sampler.submit_async(
-                            |kb| {
+                            move |kb| {
                                 kb.with_dangerous_override(|kb| {
                                     kb.vendor_set(crate::protocol::Vendor::CalibrationStart, &[])
                                 })?;
+                                samp.refresh_calibration();
                                 Ok(())
                             },
                             move |res| match res {
@@ -1510,12 +1590,18 @@ impl OpenMadApp {
                         self.sampler.clear_preview();
                         let bdir = backups_dir();
                         let samp = Arc::clone(&self.sampler);
+                        let sw = Arc::clone(&self.switcher);
                         let tx = self.async_tx.clone();
                         self.sampler.submit_async(
                             move |kb| {
                                 let backup = emergency_backup(kb, &bdir)?;
                                 kb.with_dangerous_override(|kb| kb.cmd(Cmd::EepromReset, &[]))?;
+                                kb.invalidate_populated_cache();
                                 samp.refresh_keymap();
+                                samp.refresh_calibration();
+                                samp.set_active_profile(None);
+                                sw.set_active_profile_hint(None);
+                                clear_onboard();
                                 Ok(backup)
                             },
                             move |res| match res {
@@ -1540,6 +1626,7 @@ impl OpenMadApp {
             ModalAction::ApplyBackupRestore(_path, json) => {
                 self.sampler.clear_preview();
                 let samp = Arc::clone(&self.sampler);
+                let sw = Arc::clone(&self.switcher);
                 let tx = self.async_tx.clone();
                 self.sampler.submit_async(
                     move |kb| {
@@ -1548,6 +1635,10 @@ impl OpenMadApp {
                         if ch.keymap.is_some() {
                             samp.refresh_keymap();
                         }
+                        samp.refresh_calibration();
+                        samp.set_active_profile(None);
+                        sw.set_active_profile_hint(None);
+                        clear_onboard();
                         Ok("Backup restored and saved to keyboard flash".to_string())
                     },
                     move |res| {
@@ -2075,53 +2166,11 @@ impl OpenMadApp {
             }
             if ctrl_s {
                 if self.hud_view == HudView::Macros {
-                    self.macro_draft.dirty = false;
                     tab_actions.push(TabAction::SaveMacroSlot {
                         index: self.macro_draft.selected_slot,
                         steps: self.macro_draft.steps.clone(),
                     });
                 } else if self.tab == Tab::LightingSetting && self.editing_name.is_some() {
-                    // Apply any dirty RGB/color draft before flashing lighting.
-                    let use_col = effect_meta(self.light_draft.effect)
-                        .map(|m| m.uses_color)
-                        .unwrap_or(true);
-                    if self.light_draft.dirty && use_col {
-                        self.light_draft.dirty = false;
-                        let li = LightInfo {
-                            effect: self.light_draft.effect,
-                            speed: if self.light_draft.speed >= 1 {
-                                self.light_draft.speed
-                            } else {
-                                DEFAULT_EFFECT_SPEED
-                            },
-                            r: self.light_draft.r,
-                            g: self.light_draft.g,
-                            b: self.light_draft.b,
-                            brightness: self.light_draft.brightness.min(BRIGHTNESS_MAX),
-                        };
-                        if self.light_draft.effect == 1 {
-                            let cols = self.config.as_ref().map(|c| c.cols).unwrap_or(15);
-                            let rows = self.config.as_ref().map(|c| c.rows).unwrap_or(5);
-                            let pop = self
-                                .config
-                                .as_ref()
-                                .map(|c| c.populated.as_slice())
-                                .unwrap_or(&[]);
-                            let keys: Vec<usize> = if self.sel.is_empty() {
-                                let (layout, _) = build_layout(rows, cols, pop);
-                                populated_indices(&layout, cols, pop).into_iter().collect()
-                            } else {
-                                self.sel.iter().copied().collect()
-                            };
-                            tab_actions.push(TabAction::ApplyKeyColors {
-                                keys,
-                                rgb: [self.light_draft.r, self.light_draft.g, self.light_draft.b],
-                                light: li,
-                            });
-                        } else {
-                            tab_actions.push(TabAction::PatchLight(li));
-                        }
-                    }
                     tab_actions.push(TabAction::SaveLightingFlash);
                 } else if self.tab == Tab::Performance && self.editing_name.is_some() {
                     if self.perf_subtab == PerfSubtab::Travel && self.perf_draft.dirty {

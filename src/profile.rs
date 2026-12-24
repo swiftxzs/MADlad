@@ -7,8 +7,8 @@ use crate::features::{
     AdvancedKey, DeadBand, Dks, DksAction, KeyboardFeature, LightInfo, TapDance,
 };
 use crate::protocol::{
-    ANIMATED_EFFECTS, COLOUR_EFFECTS, DEFAULT_EFFECT_COLOUR, DEFAULT_EFFECT_SPEED, KEYCODE_SIZE,
-    MAX_ACTUATION_WRITE, MAX_BUFFER_CHUNK, MAX_RT_WRITE, TOTAL_KEYS,
+    ANIMATED_EFFECTS, BRIGHTNESS_MAX, COLOUR_EFFECTS, DEFAULT_EFFECT_COLOUR, DEFAULT_EFFECT_SPEED,
+    KEYCODE_SIZE, MAX_ACTUATION_WRITE, MAX_BUFFER_CHUNK, MAX_RT_WRITE, TOTAL_KEYS,
 };
 
 pub const ADVANCED_KEY_SLOTS: usize = 16;
@@ -559,7 +559,7 @@ impl Profile {
         }
     }
 
-    pub fn apply_keymap(&self, kb: &Mad68) -> Result<usize, String> {
+    pub fn apply_keymap(&self, kb: &mut Mad68) -> Result<usize, String> {
         let Some(ref hex_str) = self.keymap_hex else {
             return Ok(0);
         };
@@ -641,6 +641,7 @@ impl Profile {
         let mut light = None;
         if let Some(ref li) = self.light {
             let mut want_li = li.clone();
+            want_li.brightness = want_li.brightness.min(BRIGHTNESS_MAX);
             if ANIMATED_EFFECTS.contains(&want_li.effect) && want_li.speed == 0 {
                 want_li.speed = DEFAULT_EFFECT_SPEED;
             }
@@ -757,7 +758,9 @@ impl Profile {
 
         Ok(ApplyPlan {
             profile_name: self.name.clone(),
-            actuation: if act_changes > 0 {
+            // Writing an advanced key resets actuation on its bound keys in firmware, so
+            // always re-apply the actuation table whenever any advanced key will be written.
+            actuation: if act_changes > 0 || !advanced_keys.is_empty() {
                 Some(want_act)
             } else {
                 None
@@ -855,7 +858,7 @@ impl ApplyPlan {
         n
     }
 
-    pub fn execute(&self, kb: &Mad68, persist: bool) -> Result<usize, String> {
+    pub fn execute(&self, kb: &mut Mad68, persist: bool) -> Result<usize, String> {
         let mut packets = 0;
 
         // Advanced keys MUST precede bulk actuation writes (writing an advanced key resets
@@ -900,12 +903,45 @@ impl ApplyPlan {
             packets += 4;
         }
 
-        // Always apply diffed actuation & rapid trigger with volatile writes first.
-        if let Some(ref act) = self.actuation {
-            packets += kb.write_actuation_bulk(act, 0, false)?;
-        }
-        if let Some(ref rt) = self.rapid_trigger {
-            packets += kb.write_rapid_trigger_bulk(rt, 0, false)?;
+        // On persist=true, write full actuation / RT tables directly with persist=true
+        // instead of volatile-write -> readback -> flash-write; only read back live tables
+        // for sections that matched in RAM (`None`).
+        if persist {
+            match self.actuation {
+                Some(ref act) if act.len() == kb.total_keys() => {
+                    packets += kb.write_actuation_bulk(act, 0, true)?;
+                }
+                Some(ref act) => {
+                    packets += kb.write_actuation_bulk(act, 0, false)?;
+                    let live = kb.read_actuation_bulk(0, None)?;
+                    packets += kb.write_actuation_bulk(&live, 0, true)?;
+                }
+                None => {
+                    let live = kb.read_actuation_bulk(0, None)?;
+                    packets += kb.write_actuation_bulk(&live, 0, true)?;
+                }
+            }
+            match self.rapid_trigger {
+                Some(ref rt) if rt.len() == kb.total_keys() => {
+                    packets += kb.write_rapid_trigger_bulk(rt, 0, true)?;
+                }
+                Some(ref rt) => {
+                    packets += kb.write_rapid_trigger_bulk(rt, 0, false)?;
+                    let live = kb.read_rapid_trigger_bulk(0, None)?;
+                    packets += kb.write_rapid_trigger_bulk(&live, 0, true)?;
+                }
+                None => {
+                    let live = kb.read_rapid_trigger_bulk(0, None)?;
+                    packets += kb.write_rapid_trigger_bulk(&live, 0, true)?;
+                }
+            }
+        } else {
+            if let Some(ref act) = self.actuation {
+                packets += kb.write_actuation_bulk(act, 0, false)?;
+            }
+            if let Some(ref rt) = self.rapid_trigger {
+                packets += kb.write_rapid_trigger_bulk(rt, 0, false)?;
+            }
         }
         if let Some(ref km) = self.keymap {
             kb.write_keymap(km)?;
@@ -919,14 +955,9 @@ impl ApplyPlan {
             packets += 1;
         }
 
-        // On an explicit flash save, persist the full live actuation + rapid trigger
-        // tables and lighting — even sections that already matched in RAM.
-        if persist {
-            packets += kb.commit_to_flash()?;
-            if self.has_lighting || self.light.is_some() || self.key_colors.is_some() {
-                kb.save_lighting()?;
-                packets += 1;
-            }
+        if persist && (self.has_lighting || self.light.is_some() || self.key_colors.is_some()) {
+            kb.save_lighting()?;
+            packets += 1;
         }
         Ok(packets)
     }

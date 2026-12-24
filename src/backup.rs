@@ -449,6 +449,7 @@ pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreCha
         changes.macros = Some(want_macros);
     }
 
+    let mut all_actuation = Vec::new();
     if let Some(arr) = backup.get("actuation").and_then(|v| v.as_array()) {
         let have_act = kb.read_actuation_bulk(0, None)?;
         for entry in arr {
@@ -473,6 +474,7 @@ pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreCha
             if !mm.is_finite() || !(0.0..=5.0).contains(&mm) {
                 return Err(format!("invalid actuation travel {mm} mm at ({row},{col})"));
             }
+            all_actuation.push((row as u8, col as u8, mm));
             let idx = (row as usize) * kb.spec.cols + (col as usize);
             let cur = have_act.get(idx).copied().unwrap_or(1.5);
             if (cur - mm).abs() > 1e-4 {
@@ -674,21 +676,38 @@ pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreCha
         }
     }
 
+    // Writing an advanced key resets actuation on its bound keys in firmware, so
+    // re-apply the backup's actuation table whenever any advanced key will be written.
+    if !changes.advanced_keys.is_empty() && !all_actuation.is_empty() {
+        changes.actuation = all_actuation;
+    }
+
     Ok(changes)
 }
 
-pub fn apply_restore(kb: &Mad68, changes: &RestoreChanges) -> Result<(), String> {
+pub fn apply_restore(kb: &mut Mad68, changes: &RestoreChanges) -> Result<(), String> {
     if let Some(ref km) = changes.keymap {
         kb.write_keymap(km)?;
     }
     if let Some(ref mac) = changes.macros {
         kb.write_buffer(Cmd::DynamicKeymapMacroSetBuffer, mac, 0)?;
     }
+    // If advanced keys will be written without an explicit actuation table in the
+    // backup, snapshot live actuation first so bound keys are restored afterwards.
+    let preserved_actuation = if !changes.advanced_keys.is_empty() && changes.actuation.is_empty() {
+        Some(kb.read_actuation_bulk(0, None)?)
+    } else {
+        None
+    };
     for ak in &changes.advanced_keys {
         kb.write_advanced_key(ak)?;
     }
-    for &(row, col, mm) in &changes.actuation {
-        kb.write_actuation_mm(row, col, mm)?;
+    if let Some(ref act) = preserved_actuation {
+        kb.write_actuation_bulk(act, 0, false)?;
+    } else {
+        for &(row, col, mm) in &changes.actuation {
+            kb.write_actuation_mm(row, col, mm)?;
+        }
     }
     for rt in &changes.rapid_trigger {
         kb.write_rapid_trigger(rt)?;
@@ -726,5 +745,6 @@ pub fn apply_restore(kb: &Mad68, changes: &RestoreChanges) -> Result<(), String>
     if changes.light_info.is_some() || changes.key_colors.is_some() || changes.box_light.is_some() {
         kb.save_lighting()?;
     }
+    kb.invalidate_populated_cache();
     Ok(())
 }

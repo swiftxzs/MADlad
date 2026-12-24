@@ -1,7 +1,7 @@
 pub fn basic_name(kc: u16) -> Option<&'static str> {
     match kc {
-        0x00 => Some("----"),
-        0x01 => Some("XXXX"),
+        0x00 => Some("XXXX"),
+        0x01 => Some("----"),
         0x04 => Some("A"),
         0x05 => Some("B"),
         0x06 => Some("C"),
@@ -136,8 +136,8 @@ pub fn basic_name(kc: u16) -> Option<&'static str> {
         0xBA => Some("WFav"),
         0xBB => Some("FF"),
         0xBC => Some("Rew"),
-        0xBD => Some("Bri+"),
-        0xBE => Some("Bri-"),
+        0xBD => Some("ScrBr+"),
+        0xBE => Some("ScrBr-"),
         0xC1 => Some("MCtl"),
         0xC2 => Some("LPad"),
         0xCD => Some("MsUp"),
@@ -264,12 +264,12 @@ pub const SYSTEM_KEYS: &[SpecialKey] = &[
         keycode: 0xB4,
     },
     SpecialKey {
-        short: "Home",
+        short: "WHome",
         title: "Browser Home",
         keycode: 0xB5,
     },
     SpecialKey {
-        short: "Back",
+        short: "WBack",
         title: "Browser Back",
         keycode: 0xB6,
     },
@@ -294,13 +294,13 @@ pub const SYSTEM_KEYS: &[SpecialKey] = &[
         keycode: 0xBA,
     },
     SpecialKey {
-        short: "Bri+",
-        title: "Brightness +",
+        short: "ScrBr+",
+        title: "Screen Brightness +",
         keycode: 0xBD,
     },
     SpecialKey {
-        short: "Bri-",
-        title: "Brightness -",
+        short: "ScrBr-",
+        title: "Screen Brightness -",
         keycode: 0xBE,
     },
     SpecialKey {
@@ -469,9 +469,24 @@ pub const SIDE_KEYS: &[SpecialKey] = &[
 /// macOS system shortcuts, and controller firmware toggles.
 pub const EXPAND_KEYS: &[SpecialKey] = &[
     SpecialKey {
+        short: "None",
+        title: "Unassigned: disable this key (KC_NO)",
+        keycode: 0x0000,
+    },
+    SpecialKey {
         short: "Trans",
         title: "Transparent: use the key from the next lower layer",
         keycode: 0x0001,
+    },
+    SpecialKey {
+        short: "ISO #",
+        title: "ISO # / ~ (beside Enter)",
+        keycode: 0x0032,
+    },
+    SpecialKey {
+        short: "ISO \\",
+        title: "ISO \\ / | (beside Left Shift)",
+        keycode: 0x0064,
     },
     SpecialKey {
         short: "Fn1",
@@ -618,14 +633,29 @@ fn extra_rgb_info(kc: u16) -> Option<(&'static str, &'static str)> {
 }
 
 pub fn kc_name(kc: u16) -> String {
-    if kc <= 0x01 {
+    if kc == 0x0000 {
         return String::new();
+    }
+    if kc == 0x0001 {
+        return "Trans".into();
     }
     if is_legacy_rgb(kc) {
         return "!RGB".into();
     }
+    if (0x5200..=0x521F).contains(&kc) {
+        return format!("TO({})", kc - 0x5200);
+    }
     if (0x5220..=0x523F).contains(&kc) {
         return format!("Fn{}", kc - 0x5220);
+    }
+    if (0x5240..=0x525F).contains(&kc) {
+        return format!("DF({})", kc - 0x5240);
+    }
+    if (0x5260..=0x527F).contains(&kc) {
+        return format!("TG({})", kc - 0x5260);
+    }
+    if (0x5280..=0x529F).contains(&kc) {
+        return format!("OSL({})", kc - 0x5280);
     }
     if (0x7700..=0x770F).contains(&kc) {
         return format!("M{}", kc - 0x7700 + 1);
@@ -688,8 +718,20 @@ pub fn kc_title(kc: u16) -> String {
             "Dead legacy RGB key ({kc:#06x} -> {fixed:#06x}: {target_desc}). Click Repair RGB keys above the board."
         );
     }
+    if (0x5200..=0x521F).contains(&kc) {
+        return format!("Switch to layer {}", kc - 0x5200);
+    }
     if (0x5220..=0x523F).contains(&kc) {
         return format!("Hold for the Fn{} layer", kc - 0x5220);
+    }
+    if (0x5240..=0x525F).contains(&kc) {
+        return format!("Set default layer {}", kc - 0x5240);
+    }
+    if (0x5260..=0x527F).contains(&kc) {
+        return format!("Toggle layer {}", kc - 0x5260);
+    }
+    if (0x5280..=0x529F).contains(&kc) {
+        return format!("One-shot layer {}", kc - 0x5280);
     }
     if (0x7700..=0x770F).contains(&kc) {
         return format!("Macro M{}", kc - 0x7700 + 1);
@@ -770,9 +812,11 @@ pub fn parse_key(input: &str) -> Option<u16> {
     }
     match lower.as_str() {
         // Main keys take precedence over keypad keys.
+        "none" | "xxxx" => Some(0x0000),
+        "trans" | "----" => Some(0x0001),
         "enter" | "return" => Some(0x28),
         "esc" | "escape" => Some(0x29),
-        "backspace" | "bspc" | "back space" => Some(0x2A),
+        "backspace" | "bspc" | "back space" | "back" => Some(0x2A),
         "tab" => Some(0x2B),
         "space" => Some(0x2C),
         "-" => Some(0x2D),
@@ -809,9 +853,9 @@ pub fn parse_key(input: &str) -> Option<u16> {
         "delete" | "del" => Some(0x4C),
         "end" => Some(0x4D),
         "page down" | "pgdn" | "pagedown" => Some(0x4E),
-        "right" | "arrowright" => Some(0x4F),
-        "left" | "arrowleft" => Some(0x50),
-        "down" | "arrowdown" => Some(0x51),
+        "right" | "arrowright" | "rgt" | "->" => Some(0x4F),
+        "left" | "arrowleft" | "lft" | "<-" => Some(0x50),
+        "down" | "arrowdown" | "dn" => Some(0x51),
         "up" | "arrowup" => Some(0x52),
         "num lock" | "numlock" | "numlk" => Some(0x53),
         "num /" | "kp/" => Some(0x54),
@@ -832,14 +876,111 @@ pub fn parse_key(input: &str) -> Option<u16> {
         "num ." | "kp." => Some(0x63),
         "iso \\" | "iso\\" => Some(0x64),
         "menu" | "app" => Some(0x65),
+        "f13" => Some(0x68),
+        "f14" => Some(0x69),
+        "f15" => Some(0x6A),
+        "f16" => Some(0x6B),
+        "f17" => Some(0x6C),
+        "f18" => Some(0x6D),
+        "f19" => Some(0x6E),
+        "f20" => Some(0x6F),
+        "f21" => Some(0x70),
+        "f22" => Some(0x71),
+        "f23" => Some(0x72),
+        "f24" => Some(0x73),
+        "pwr" | "power" => Some(0xA5),
+        "sleep" => Some(0xA6),
+        "wake" => Some(0xA7),
+        "mute" => Some(0xA8),
+        "vol+" | "volup" => Some(0xA9),
+        "vol-" | "voldn" | "voldown" => Some(0xAA),
+        "next" => Some(0xAB),
+        "prev" => Some(0xAC),
+        "mstop" => Some(0xAD),
+        "play" => Some(0xAE),
+        "media" => Some(0xAF),
+        "eject" => Some(0xB0),
+        "mail" => Some(0xB1),
+        "calc" => Some(0xB2),
+        "mypc" => Some(0xB3),
+        "find" => Some(0xB4),
+        "whome" => Some(0xB5),
+        "wback" => Some(0xB6),
+        "wfwd" | "fwd" => Some(0xB7),
+        "wstop" | "stop" => Some(0xB8),
+        "wrefr" | "refr" => Some(0xB9),
+        "wfav" | "fav" => Some(0xBA),
+        "ff" => Some(0xBB),
+        "rew" => Some(0xBC),
+        "scrbr+" => Some(0xBD),
+        "scrbr-" => Some(0xBE),
+        "mctl" => Some(0xC1),
+        "lpad" => Some(0xC2),
+        "msup" => Some(0xCD),
+        "msdn" => Some(0xCE),
+        "mslt" => Some(0xCF),
+        "msrt" => Some(0xD0),
+        "btn1" => Some(0xD1),
+        "btn2" => Some(0xD2),
+        "btn3" => Some(0xD3),
+        "btn4" => Some(0xD4),
+        "btn5" => Some(0xD5),
+        "btn6" => Some(0xD6),
+        "btn7" => Some(0xD7),
+        "btn8" => Some(0xD8),
+        "whup" => Some(0xD9),
+        "whdn" => Some(0xDA),
+        "whlt" => Some(0xDB),
+        "whrt" => Some(0xDC),
         "left ctrl" | "lctl" | "ctrl" | "control" => Some(0xE0),
         "left shift" | "lsft" | "shift" => Some(0xE1),
         "left alt" | "lalt" | "alt" => Some(0xE2),
-        "left win" | "lgui" | "win" | "meta" | "super" => Some(0xE3),
+        "left win" | "lwin" | "lgui" | "win" | "meta" | "super" => Some(0xE3),
         "right ctrl" | "rctl" => Some(0xE4),
         "right shift" | "rsft" => Some(0xE5),
         "right alt" | "ralt" => Some(0xE6),
-        "right win" | "rgui" => Some(0xE7),
-        _ => s.parse::<u16>().ok(),
+        "right win" | "rwin" | "rgui" => Some(0xE7),
+        "sat+" => Some(0x7825),
+        "sat-" => Some(0x7826),
+        other => {
+            if let Some(sk) = RGB_KEYS
+                .iter()
+                .chain(SIDE_KEYS.iter())
+                .chain(EXPAND_KEYS.iter())
+                .find(|x| x.short.eq_ignore_ascii_case(other))
+            {
+                return Some(sk.keycode);
+            }
+            if let Some(rest) = other.strip_prefix('m') {
+                if let Ok(n) = rest.parse::<u16>() {
+                    if (1..=16).contains(&n) {
+                        return Some(0x7700 + n - 1);
+                    }
+                }
+            }
+            if let Some(rest) = other.strip_prefix("fn") {
+                if let Ok(n) = rest.parse::<u16>() {
+                    if n <= 0x1F {
+                        return Some(0x5220 + n);
+                    }
+                }
+            }
+            for &(prefix, base) in &[
+                ("to(", 0x5200u16),
+                ("mo(", 0x5220),
+                ("df(", 0x5240),
+                ("tg(", 0x5260),
+                ("osl(", 0x5280),
+            ] {
+                if let Some(inner) = other.strip_prefix(prefix).and_then(|t| t.strip_suffix(')')) {
+                    if let Ok(n) = inner.parse::<u16>() {
+                        if n <= 0x1F {
+                            return Some(base + n);
+                        }
+                    }
+                }
+            }
+            s.parse::<u16>().ok()
+        }
     }
 }

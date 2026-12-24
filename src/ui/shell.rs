@@ -179,6 +179,8 @@ impl OpenMadApp {
         self.adv_edit = None;
         self.adv_slot = None;
         self.macro_draft.recording = false;
+        self.macro_draft.last_rec_at = None;
+        self.macro_draft.rec_modifiers = egui::Modifiers::NONE;
         if t == Tab::AppTrigger {
             self.refresh_processes();
         }

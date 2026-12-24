@@ -353,7 +353,7 @@ pub struct SwitcherState {
     last_switch_at: Option<Instant>,
     candidate: Option<String>,
     candidate_since: Instant,
-    retry_after: Instant,
+    retry_after: Option<Instant>,
     consecutive_failures: usize,
     // Reconnect / sleep-wake detection state (see watch_connection).
     was_connected: Option<bool>,
@@ -369,6 +369,8 @@ const CONN_CHECK_EVERY: Duration = Duration::from_secs(1);
 const SLEEP_GAP: Duration = Duration::from_secs(15);
 const RECONNECT_SETTLE: Duration = Duration::from_secs(1);
 const RECONNECT_RESTORE_TRIES: usize = 5;
+
+type RestoreOp = Box<dyn FnOnce(&mut Mad68) -> Result<usize, String> + Send>;
 
 pub struct Switcher {
     profile_dir: PathBuf,
@@ -419,7 +421,7 @@ impl Switcher {
                 last_switch_at: None,
                 candidate: None,
                 candidate_since: now,
-                retry_after: now,
+                retry_after: None,
                 consecutive_failures: 0,
                 was_connected: None,
                 last_connect_gen: 0,
@@ -572,7 +574,7 @@ impl Switcher {
     fn note_failure(s: &mut SwitcherState, now: Instant) -> u64 {
         let idx = s.consecutive_failures.min(BACKOFF_SECONDS.len() - 1);
         let secs = BACKOFF_SECONDS[idx];
-        s.retry_after = now + Duration::from_secs(secs);
+        s.retry_after = Some(now + Duration::from_secs(secs));
         s.consecutive_failures += 1;
         s.health = SwitcherHealth::Error;
         secs
@@ -582,7 +584,7 @@ impl Switcher {
         s.active_profile = Some(name.to_string());
         s.last_applied = Some(name.to_string());
         s.last_switch_at = Some(now);
-        s.retry_after = now;
+        s.retry_after = None;
         s.consecutive_failures = 0;
         s.health = if s.config.enabled {
             SwitcherHealth::Active
@@ -720,6 +722,24 @@ impl Switcher {
     /// rapid trigger, lighting) after a USB replug or PC sleep/wake. Never writes
     /// to keyboard flash.
     pub fn restore_after_reconnect(&self) -> Option<SwitchEvent> {
+        self.restore_after_reconnect_with(|run_on_kb| {
+            if let Some(ref sampler) = self.sampler {
+                sampler.clear_preview();
+                sampler.submit(run_on_kb)
+            } else {
+                let opts = OpenOptions {
+                    writes: true,
+                    ..Default::default()
+                };
+                Mad68::open(opts).and_then(|mut kb| run_on_kb(&mut kb))
+            }
+        })
+    }
+
+    fn restore_after_reconnect_with<E>(&self, exec: E) -> Option<SwitchEvent>
+    where
+        E: FnOnce(RestoreOp) -> Result<usize, String>,
+    {
         let (name, current_app) = {
             let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             (s.last_applied.clone()?, s.current_app.clone())
@@ -731,38 +751,34 @@ impl Switcher {
         let path = self.profile_dir.join(format!("{safe_name}.json"));
         let prof = Profile::load(&path).ok()?;
 
-        let run_on_kb = move |kb: &mut Mad68| -> Result<usize, String> {
+        let run_on_kb: RestoreOp = Box::new(move |kb: &mut Mad68| -> Result<usize, String> {
             let plan = prof.plan(kb, false)?.temporary_only();
             if plan.is_empty() {
                 Ok(0)
             } else {
                 plan.execute(kb, false)
             }
-        };
+        });
 
-        let res = if let Some(ref sampler) = self.sampler {
-            sampler.clear_preview();
-            sampler.submit(run_on_kb)
-        } else {
-            let opts = OpenOptions {
-                writes: true,
-                ..Default::default()
-            };
-            Mad68::open(opts).and_then(|mut kb| run_on_kb(&mut kb))
-        };
+        let res = exec(run_on_kb);
 
         let ev = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             match res {
                 Ok(writes) => {
+                    let note = if writes > 0 {
+                        "restored after reconnect"
+                    } else {
+                        "verified after reconnect"
+                    };
                     s.active_profile = Some(safe_name.clone());
-                    s.last_note = "restored after reconnect".to_string();
+                    s.last_note = note.to_string();
                     SwitchEvent {
                         ok: true,
                         app: current_app,
                         profile: safe_name,
                         writes,
-                        note: "restored after reconnect".into(),
+                        note: note.into(),
                     }
                 }
                 Err(err) => {
@@ -785,6 +801,38 @@ impl Switcher {
         }
         self.log_event(&ev);
         Some(ev)
+    }
+
+    fn update_connection_state(
+        s: &mut SwitcherState,
+        now: Instant,
+        present: bool,
+        connect_gen: u64,
+    ) -> bool {
+        let gap = now.saturating_duration_since(s.checked_at);
+        let slept = s.conn_checked && gap > SLEEP_GAP;
+        s.checked_at = now;
+        s.conn_checked = true;
+
+        let was = s.was_connected.replace(present);
+        let prev_gen = s.last_connect_gen;
+        if connect_gen != 0 {
+            s.last_connect_gen = connect_gen;
+        }
+        if !present {
+            s.restore_at = None;
+            return false;
+        }
+        let reconnected =
+            was == Some(false) || (prev_gen != 0 && connect_gen != 0 && connect_gen != prev_gen);
+        if reconnected || slept {
+            s.retry_after = None;
+            s.consecutive_failures = 0;
+            s.restore_at = Some(now + RECONNECT_SETTLE);
+            s.restore_tries = 0;
+            return false;
+        }
+        s.restore_at.is_some_and(|at| now >= at)
     }
 
     /// Watches for USB disconnect -> reconnect or a monotonic gap > 15s (PC sleep/wake)
@@ -810,28 +858,7 @@ impl Switcher {
 
         let ready_to_restore = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let gap = now.saturating_duration_since(s.checked_at);
-            let slept = s.conn_checked && gap > SLEEP_GAP;
-            s.checked_at = now;
-            s.conn_checked = true;
-
-            let was = s.was_connected.replace(present);
-            let prev_gen = s.last_connect_gen;
-            if connect_gen != 0 {
-                s.last_connect_gen = connect_gen;
-            }
-            if !present {
-                s.restore_at = None;
-                return None;
-            }
-            let reconnected = was == Some(false)
-                || (prev_gen != 0 && connect_gen != 0 && connect_gen != prev_gen);
-            if reconnected || slept {
-                s.restore_at = Some(now + RECONNECT_SETTLE);
-                s.restore_tries = 0;
-                return None;
-            }
-            s.restore_at.is_some_and(|at| now >= at)
+            Self::update_connection_state(&mut s, now, present, connect_gen)
         };
 
         if !ready_to_restore {
@@ -842,9 +869,7 @@ impl Switcher {
         {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             s.restore_tries += 1;
-            let failed = ev
-                .as_ref()
-                .is_some_and(|e| e.note.starts_with("restore failed"));
+            let failed = ev.as_ref().is_some_and(|e| !e.ok);
             if !failed || s.restore_tries >= RECONNECT_RESTORE_TRIES {
                 s.restore_at = None;
             } else {
@@ -858,6 +883,15 @@ impl Switcher {
         // Always monitor disconnect/reconnect & sleep/wake, even when auto-switch is paused.
         if let Some(ev) = self.watch_connection() {
             return Some(ev);
+        }
+        if self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .restore_at
+            .is_some()
+        {
+            return None;
         }
         let app = foreground_app();
         let want = {
@@ -874,14 +908,14 @@ impl Switcher {
             if s.candidate.as_deref() != Some(&want) {
                 s.candidate = Some(want);
                 s.candidate_since = now;
-                s.retry_after = now;
+                s.retry_after = None;
                 s.consecutive_failures = 0;
                 return None;
             }
             if s.active_profile.as_deref() == Some(&want) {
                 return None;
             }
-            if now < s.retry_after {
+            if s.retry_after.is_some_and(|t| now < t) {
                 return None;
             }
             if now.duration_since(s.candidate_since).as_millis() < s.config.debounce_ms as u128 {
@@ -895,6 +929,38 @@ impl Switcher {
             want
         };
         Some(self.apply_profile(&want, false))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn step_connection_for_test(
+        &self,
+        now: Instant,
+        present: bool,
+        connect_gen: u64,
+    ) -> bool {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        Self::update_connection_state(&mut s, now, present, connect_gen)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_backoff_for_test(&self, retry_after: Option<Instant>, failures: usize) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.retry_after = retry_after;
+        s.consecutive_failures = failures;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn state_for_test(&self) -> (Option<Instant>, Option<Instant>, usize) {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (s.restore_at, s.retry_after, s.consecutive_failures)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore_after_reconnect_on_kb_for_test(
+        &self,
+        kb: &mut Mad68,
+    ) -> Option<SwitchEvent> {
+        self.restore_after_reconnect_with(|f| f(kb))
     }
 
     pub fn poll_interval_ms(&self) -> u64 {

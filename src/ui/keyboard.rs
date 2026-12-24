@@ -695,9 +695,9 @@ pub const LAYOUT_60: &[&[KeyPos]] = &[
 /// Switch positions according to the drawn layout, for firmware that cannot say.
 /// Boards without a layout table count every position.
 pub fn layout_mask(rows: usize, cols: usize) -> Vec<bool> {
-    let table = match cols {
-        15 => LAYOUT_65,
-        14 => LAYOUT_60,
+    let table = match (rows, cols) {
+        (5, 15) => LAYOUT_65,
+        (5, 14) => LAYOUT_60,
         _ => return vec![true; rows * cols],
     };
     let mut mask = vec![false; rows * cols];
@@ -805,9 +805,9 @@ pub fn fit_layout(table: &[&[KeyPos]], mask: &[bool], cols: usize) -> (Vec<Vec<K
 }
 
 pub fn build_layout(rows: usize, cols: usize, populated: &[bool]) -> (Vec<Vec<KeyPos>>, bool) {
-    let table = match cols {
-        15 => Some(LAYOUT_65),
-        14 => Some(LAYOUT_60),
+    let table = match (rows, cols) {
+        (5, 15) => Some(LAYOUT_65),
+        (5, 14) => Some(LAYOUT_60),
         _ => None,
     };
     if let Some(t) = table {

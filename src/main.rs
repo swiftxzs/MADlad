@@ -128,7 +128,7 @@ fn run_restore_cli(file: PathBuf, apply: bool, force: bool) -> i32 {
             return 1;
         }
     };
-    let kb = match Mad68::open(OpenOptions {
+    let mut kb = match Mad68::open(OpenOptions {
         writes: apply,
         ..Default::default()
     }) {
@@ -172,7 +172,7 @@ fn run_restore_cli(file: PathBuf, apply: bool, force: bool) -> i32 {
         println!("Dry run: re-run with --apply to write.");
         return 0;
     }
-    if let Err(e) = apply_restore(&kb, &ch) {
+    if let Err(e) = apply_restore(&mut kb, &ch) {
         eprintln!("Apply failed: {e}");
         return 1;
     }

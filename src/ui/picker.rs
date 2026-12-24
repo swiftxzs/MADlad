@@ -13,9 +13,12 @@ pub enum PickCategory {
     LightEffect,
 }
 
-fn is_nano_board(board_name: &str) -> bool {
-    let upper = board_name.to_ascii_uppercase();
-    upper.contains("NANO68") || upper.contains("NANO 68")
+fn is_nano_board(board_name: &str, product_string: Option<&str>) -> bool {
+    let matches = |s: &str| {
+        let upper = s.to_ascii_uppercase();
+        upper.contains("NANO68") || upper.contains("NANO 68")
+    };
+    matches(board_name) || product_string.is_some_and(matches)
 }
 
 #[derive(Clone, Copy)]
@@ -280,6 +283,19 @@ pub fn draw_100_picker(ui: &mut egui::Ui) -> Option<u16> {
                 }
             }
         });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("ISO keys:").color(INK_3).size(11.5));
+            for (lbl, kc) in [("ISO \\", 0x64u16), ("ISO #", 0x32u16)] {
+                if ui
+                    .add_sized([54.0, 26.0], egui::Button::new(lbl))
+                    .on_hover_text(kc_title(kc))
+                    .clicked()
+                {
+                    picked = Some(kc);
+                }
+            }
+        });
     });
 
     picked
@@ -291,6 +307,7 @@ pub fn draw_categorized_picker(
     macros: &[Vec<MacroStep>],
     show_lighting: bool,
     board_name: &str,
+    product_string: Option<&str>,
 ) -> Option<u16> {
     ui.horizontal_wrapped(|ui| {
         for (cat, title) in [
@@ -380,7 +397,7 @@ pub fn draw_categorized_picker(
         }
         PickCategory::LightEffect => {
             let mut picked = None;
-            let show_side = is_nano_board(board_name);
+            let show_side = is_nano_board(board_name, product_string);
             subpanel_frame().show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for rk in RGB_KEYS {

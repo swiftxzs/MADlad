@@ -352,6 +352,7 @@ pub struct MacroDraft {
     pub steps: Vec<MacroStep>,
     pub recording: bool,
     pub last_rec_at: Option<Instant>,
+    pub rec_modifiers: egui::Modifiers,
     pub add_kind: String,
     pub add_key_text: String,
     pub add_delay_ms: u32,
@@ -365,6 +366,7 @@ impl Default for MacroDraft {
             steps: Vec::new(),
             recording: false,
             last_rec_at: None,
+            rec_modifiers: egui::Modifiers::NONE,
             add_kind: "tap".into(),
             add_key_text: String::new(),
             add_delay_ms: 50,
@@ -470,6 +472,7 @@ pub enum AsyncEvent {
     ImportPicked(PathBuf),
     RestorePicked(PathBuf),
     Toast(String, bool),
+    MacroSlotSaved(usize),
     RefreshProfilesAndConfig,
 }
 
