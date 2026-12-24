@@ -119,7 +119,7 @@ pub fn draw(
             });
         } else {
             actions.push(TabAction::Toast(
-                "select a key on the board first".into(),
+                "Select a key on the board first".into(),
                 true,
             ));
         }

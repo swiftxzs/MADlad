@@ -13,6 +13,18 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Verify tag matches Cargo.toml and version.ini
+        shell: pwsh
+        run: |
+          $tagVer = $env:GITHUB_REF_NAME -replace '^v', ''
+          $cargoVer = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          $iniVer = (Select-String -Path version.ini -Pattern '^version\s*=\s*(\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
+          if ($tagVer -ne $cargoVer -or $tagVer -ne $iniVer) {
+            throw "Version mismatch: tag='$tagVer', Cargo.toml='$cargoVer', version.ini='$iniVer'"
+          }
+          Write-Host "Verified release version $tagVer across tag, Cargo.toml, and version.ini"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

@@ -26,6 +26,19 @@ impl DksAction {
         }
     }
 
+    pub fn sync_bits(&mut self) {
+        self.bits = (0..DKS_STATUS_BITS)
+            .map(|i| ((self.status >> i) & 1) as u8)
+            .collect();
+    }
+
+    pub fn toggle_stage(&mut self, bit: usize) {
+        if bit < DKS_STATUS_BITS {
+            self.status ^= 1 << bit;
+            self.sync_bits();
+        }
+    }
+
     pub fn from_bytes(data: &[u8]) -> Self {
         if data.len() < 4 {
             return Self::from_keycode(0, 0);

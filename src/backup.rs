@@ -8,6 +8,7 @@ use crate::device::{Mad68, RapidTrigger};
 use crate::features::{
     AdvancedKey, BoxLight, DeadBand, Dks, DksAction, KeyboardFeature, LightInfo,
 };
+use crate::profile::COLOR_TOLERANCE;
 use crate::protocol::{Cmd, KeyboardValue, Vendor};
 
 pub const BACKUP_VERSION: u32 = 2;
@@ -267,7 +268,7 @@ pub fn capture_backup(kb: &Mad68) -> Result<serde_json::Value, String> {
 pub fn save_backup_to_dir(kb: &Mad68, backups_dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(backups_dir).map_err(|e| e.to_string())?;
     let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
-    let dest = backups_dir.join(format!("mad68-backup-{stamp}.json"));
+    let dest = backups_dir.join(format!("MADlad-backup-{stamp}.json"));
     let data = capture_backup(kb)?;
     let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
     crate::paths::atomic_write(&dest, text.as_bytes())?;
@@ -564,14 +565,43 @@ pub fn plan_restore(kb: &Mad68, backup: &serde_json::Value) -> Result<RestoreCha
         }
         if let Some(v) = valid("light_info") {
             if let Ok(want) = serde_json::from_value::<LightInfo>(v.clone()) {
-                if kb.read_light_info().ok().as_ref() != Some(&want) {
+                let differs = match kb.read_light_info() {
+                    Ok(have) => {
+                        (have.effect, have.speed, have.brightness)
+                            != (want.effect, want.speed, want.brightness)
+                            || (have.r as i32 - want.r as i32).abs() > COLOR_TOLERANCE
+                            || (have.g as i32 - want.g as i32).abs() > COLOR_TOLERANCE
+                            || (have.b as i32 - want.b as i32).abs() > COLOR_TOLERANCE
+                    }
+                    Err(_) => true,
+                };
+                if differs {
                     changes.light_info = Some(want);
                 }
             }
         }
         if let Some(v) = valid("key_colors") {
             if let Ok(want) = serde_json::from_value::<Vec<[u8; 3]>>(v.clone()) {
-                if kb.read_all_key_colors().ok().as_ref() != Some(&want) {
+                if want.len() != kb.total_keys() {
+                    return Err(format!(
+                        "backup key_colors has {} entries, but {} expects {}; this backup is from a different board",
+                        want.len(),
+                        kb.spec.name,
+                        kb.total_keys()
+                    ));
+                }
+                let differs = match kb.read_all_key_colors() {
+                    Ok(have) => {
+                        have.len() != want.len()
+                            || have.iter().zip(want.iter()).any(|(hc, wc)| {
+                                (hc[0] as i32 - wc[0] as i32).abs() > COLOR_TOLERANCE
+                                    || (hc[1] as i32 - wc[1] as i32).abs() > COLOR_TOLERANCE
+                                    || (hc[2] as i32 - wc[2] as i32).abs() > COLOR_TOLERANCE
+                            })
+                    }
+                    Err(_) => true,
+                };
+                if differs {
                     changes.key_colors = Some(want);
                 }
             }
@@ -668,6 +698,18 @@ pub fn apply_restore(kb: &Mad68, changes: &RestoreChanges) -> Result<(), String>
     }
     for d in &changes.dks {
         kb.write_dks(d)?;
+    }
+    if !changes.actuation.is_empty()
+        || !changes.rapid_trigger.is_empty()
+        || !changes.advanced_keys.is_empty()
+    {
+        kb.commit_to_flash()?;
+    }
+    if changes.light_info.is_some()
+        || changes.key_colors.is_some()
+        || changes.box_light.is_some()
+    {
+        kb.save_lighting()?;
     }
     Ok(())
 }

@@ -264,6 +264,7 @@ pub struct PerfDraft {
     pub game_mode: u8,
     pub last_sel_key: Option<usize>,
     pub dirty: bool,
+    pub switches_dirty: bool,
 }
 
 impl Default for PerfDraft {
@@ -282,6 +283,7 @@ impl Default for PerfDraft {
             game_mode: 0,
             last_sel_key: None,
             dirty: false,
+            switches_dirty: false,
         }
     }
 }
@@ -289,6 +291,7 @@ impl Default for PerfDraft {
 impl PerfDraft {
     pub fn sync_from_profile(&mut self, prof: &Profile, sel_key: Option<usize>, cols: usize) {
         self.dirty = false;
+        self.switches_dirty = false;
         if let Some(i) = sel_key {
             let r = i / cols;
             let c = i % cols;
@@ -354,6 +357,7 @@ pub struct MacroDraft {
     pub add_kind: String,
     pub add_key_text: String,
     pub add_delay_ms: u32,
+    pub dirty: bool,
 }
 
 impl Default for MacroDraft {
@@ -366,6 +370,7 @@ impl Default for MacroDraft {
             add_kind: "tap".into(),
             add_key_text: String::new(),
             add_delay_ms: 50,
+            dirty: false,
         }
     }
 }
@@ -463,6 +468,7 @@ pub enum AsyncEvent {
     RestorePlanned(Result<(PathBuf, serde_json::Value, Vec<String>, usize), String>),
     RestoreApplied(Result<String, String>),
     ProcessesLoaded(Vec<RunningProcess>),
+    ExePicked(String),
     ImportPicked(PathBuf),
     RestorePicked(PathBuf),
     Toast(String, bool),

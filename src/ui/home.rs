@@ -47,14 +47,15 @@ pub fn draw_home(ui: &mut egui::Ui, identity: &DeviceIdentity) -> HomeAction {
                         if identity.verified_board {
                             "Connected over raw HID (usage page 0xff60).".to_string()
                         } else if identity.known_board {
-                            "Recognized model, read-only until verified. Unlock in Device settings."
+                            "Recognized model, read-only until verified. Open the Device tab to send a board report or enable writing."
                                 .to_string()
                         } else {
-                            "Unlisted board sharing the vendor HID interface (read-only)."
+                            "Unlisted Madlions board sharing the vendor HID interface (read-only). Open the Device tab to send a board report or enable writing."
                                 .to_string()
                         }
                     } else if identity.bootloader {
-                        "Unplug and replug the keyboard to return to normal mode.".to_string()
+                        "Unplug and replug the keyboard USB cable to return to normal mode."
+                            .to_string()
                     } else {
                         identity.reason.clone()
                     };

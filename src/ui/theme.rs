@@ -27,6 +27,7 @@ pub const INK_3: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
 
 // Accents
 pub const ACCENT: Color32 = Color32::from_rgb(0xFF, 0xCC, 0x00);
+#[allow(dead_code)]
 pub const ACCENT_HI: Color32 = Color32::from_rgb(0xF5, 0xB8, 0x00);
 /// Text drawn on top of an `ACCENT` fill.
 pub const ON_ACCENT: Color32 = BG;
@@ -55,11 +56,6 @@ pub fn heading(text: impl Into<String>, size: f32) -> RichText {
 /// Standard section heading (15pt heading face).
 pub fn section_heading(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(heading(text, 15.0));
-}
-
-/// Compact uppercase overline label (11pt muted).
-pub fn overline(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).size(11.0).strong().color(INK_3));
 }
 
 /// Monospace text, so live numbers do not jitter.
@@ -359,14 +355,17 @@ impl ToastQueue {
                         let text_col = if t.is_error { DANGER } else { INK };
                         egui::Frame::new()
                             .fill(NESTED_BG)
-                            .stroke(Stroke::new(1.0_f32, BORDER_HI))
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if t.is_error { DANGER } else { BORDER_HI },
+                            ))
                             .corner_radius(CornerRadius::same(6))
                             .inner_margin(egui::Margin::symmetric(14, 9))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    let (bar_rect, _) =
-                                        ui.allocate_exact_size(Vec2::new(3.0, 18.0), egui::Sense::hover());
-                                    ui.painter().rect_filled(bar_rect, 1.0, accent);
+                                    let (dot_rect, _) = ui
+                                        .allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(dot_rect.center(), 3.5, accent);
                                     ui.label(RichText::new(&t.message).color(text_col).size(13.0));
                                 });
                             });

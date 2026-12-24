@@ -147,10 +147,10 @@ pub fn draw(
     ui.add_space(10.0);
 
     let active_layer = *shared.layer;
-    let key_name_rc = |r: u8, c: u8| -> String {
+    let key_name_at = |layer: usize, r: u8, c: u8| -> String {
         shared
             .config
-            .and_then(|cfg| cfg.layers.get(active_layer).or_else(|| cfg.layers.first()))
+            .and_then(|cfg| cfg.layers.get(layer).or_else(|| cfg.layers.first()))
             .and_then(|rows| rows.get(r as usize))
             .and_then(|row| row.get(c as usize))
             .map(|cell| cap_legend(cell.kc))
@@ -195,7 +195,7 @@ pub fn draw(
                                     }));
                                     close_editor = true;
                                 } else {
-                                    actions.push(TabAction::Toast("pick both keys first".into(), true));
+                                    actions.push(TabAction::Toast("Pick both keys first".into(), true));
                                 }
                             }
                             AdvEdit::Socd {
@@ -222,7 +222,7 @@ pub fn draw(
                                     }));
                                     close_editor = true;
                                 } else {
-                                    actions.push(TabAction::Toast("pick both keys first".into(), true));
+                                    actions.push(TabAction::Toast("Pick both keys first".into(), true));
                                 }
                             }
                             AdvEdit::Mt {
@@ -233,7 +233,7 @@ pub fn draw(
                             } => {
                                 if *tap == 0 && *hold == 0 {
                                     actions.push(TabAction::Toast(
-                                        "set at least one keystroke".into(),
+                                        "Set at least one keystroke".into(),
                                         true,
                                     ));
                                 } else {
@@ -249,7 +249,10 @@ pub fn draw(
                             AdvEdit::Dks { index, actions: acts } => {
                                 actions.push(TabAction::SaveDks(Dks {
                                     index: *index,
-                                    actions: acts.to_vec(),
+                                    actions: acts
+                                        .iter()
+                                        .map(|a| DksAction::from_keycode(a.keycode, a.status))
+                                        .collect(),
                                 }));
                                 close_editor = true;
                             }
@@ -306,7 +309,7 @@ pub fn draw(
                                 {
                                     *adv_slot = Some(AdvSlotPick::Key1);
                                     actions.push(TabAction::Toast(
-                                        "now click a key on the board above".into(),
+                                        "Click a key on the board above".into(),
                                         false,
                                     ));
                                 }
@@ -320,7 +323,7 @@ pub fn draw(
                                 {
                                     *adv_slot = Some(AdvSlotPick::Key2);
                                     actions.push(TabAction::Toast(
-                                        "now click a key on the board above".into(),
+                                        "Click a key on the board above".into(),
                                         false,
                                     ));
                                 }
@@ -355,7 +358,7 @@ pub fn draw(
                 } => {
                     ui.columns(3, |cols| {
                         let ui = &mut cols[0];
-                        ui.label(RichText::new("Type: Sappy Tnappy (SOCD)").strong().color(INK));
+                        ui.label(RichText::new("Type: Snap Tap (SOCD)").strong().color(INK));
                         ui.label(
                             RichText::new(
                                 "SOCD (Simultaneous Opposing Cardinal Directions) decides what to do when two opposing direction keys are held at once.",
@@ -373,7 +376,7 @@ pub fn draw(
                                 {
                                     *adv_slot = Some(AdvSlotPick::Key1);
                                     actions.push(TabAction::Toast(
-                                        "now click a key on the board above".into(),
+                                        "Click a key on the board above".into(),
                                         false,
                                     ));
                                 }
@@ -387,7 +390,7 @@ pub fn draw(
                                 {
                                     *adv_slot = Some(AdvSlotPick::Key2);
                                     actions.push(TabAction::Toast(
-                                        "now click a key on the board above".into(),
+                                        "Click a key on the board above".into(),
                                         false,
                                     ));
                                 }
@@ -455,7 +458,7 @@ pub fn draw(
                                 {
                                     *adv_slot = Some(AdvSlotPick::Tap);
                                     actions.push(TabAction::Toast(
-                                        "now click a key in the picker below".into(),
+                                        "Click a key in the picker below".into(),
                                         false,
                                     ));
                                 }
@@ -469,7 +472,7 @@ pub fn draw(
                                 {
                                     *adv_slot = Some(AdvSlotPick::Hold);
                                     actions.push(TabAction::Toast(
-                                        "now click a key in the picker below".into(),
+                                        "Click a key in the picker below".into(),
                                         false,
                                     ));
                                 }
@@ -495,7 +498,7 @@ pub fn draw(
                                 *hold = kc;
                                 *adv_slot = None;
                             }
-                            _ => actions.push(TabAction::Toast("pick a slot above first".into(), true)),
+                            _ => actions.push(TabAction::Toast("Pick a slot above first".into(), true)),
                         }
                     }
                 }
@@ -538,7 +541,12 @@ pub fn draw(
                                             false,
                                         ));
                                     }
-                                    for col in 0..4 {
+                                    for (col, stage_tip) in [
+                                        (0, "Trigger on press at 1.00 mm"),
+                                        (1, "Trigger on press at 3.00 mm"),
+                                        (2, "Trigger on release at 3.00 mm"),
+                                        (3, "Trigger on release at 1.00 mm"),
+                                    ] {
                                         let on = ((act.status >> col) & 1) != 0;
                                         let btn = egui::Button::new(
                                             RichText::new(if on { "●" } else { "+" })
@@ -546,8 +554,8 @@ pub fn draw(
                                                 .color(if on { ACCENT } else { INK_3 }),
                                         )
                                         .min_size(Vec2::new(64.0, 38.0));
-                                        if ui.add(btn).clicked() {
-                                            act.status ^= 1 << col;
+                                        if ui.add(btn).on_hover_text(stage_tip).clicked() {
+                                            act.toggle_stage(col);
                                         }
                                     }
                                     ui.end_row();
@@ -560,7 +568,7 @@ pub fn draw(
                             acts[row].keycode = kc;
                             *adv_slot = None;
                         } else {
-                            actions.push(TabAction::Toast("pick a slot above first".into(), true));
+                            actions.push(TabAction::Toast("Pick a slot above first".into(), true));
                         }
                     }
                 }
@@ -599,29 +607,45 @@ pub fn draw(
                 if filtered.is_empty() {
                     ui.label(RichText::new("Nothing bound yet in this profile.").color(INK_3));
                 } else {
+                    let mut edit_layer_target: Option<usize> = None;
                     for a in filtered {
+                        let bind_layer = a.layer as usize;
+                        let layer_lbl = crate::ui::theme::LAYER_NAMES
+                            .get(bind_layer)
+                            .copied()
+                            .unwrap_or("Layer");
                         subpanel_frame().show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(format!("#{}", a.index)).color(INK_3));
-                                ui.label(RichText::new(key_name_rc(a.key1_row, a.key1_col)).strong());
+                                ui.label(
+                                    RichText::new(key_name_at(bind_layer, a.key1_row, a.key1_col))
+                                        .strong(),
+                                );
                                 ui.label("+");
-                                ui.label(RichText::new(key_name_rc(a.key2_row, a.key2_col)).strong());
+                                ui.label(
+                                    RichText::new(key_name_at(bind_layer, a.key2_row, a.key2_col))
+                                        .strong(),
+                                );
                                 ui.label(RichText::new(a.mode_enum().label()).color(INK_2));
+                                ui.label(RichText::new(format!("· {layer_lbl}")).color(INK_3).size(11.5));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if danger_btn(ui, "X").clicked() {
+                                    if danger_btn(ui, "Delete").clicked() {
                                         actions.push(TabAction::DeleteAdvancedKey(a.index));
                                     }
                                     if ui.button("Edit").clicked() {
+                                        edit_layer_target = Some(
+                                            bind_layer.min(crate::ui::theme::LAYER_NAMES.len() - 1),
+                                        );
                                         let kc1 = shared
                                             .config
-                                            .and_then(|c| c.layers.get(a.layer as usize).or_else(|| c.layers.first()))
+                                            .and_then(|c| c.layers.get(bind_layer).or_else(|| c.layers.first()))
                                             .and_then(|rows| rows.get(a.key1_row as usize))
                                             .and_then(|row| row.get(a.key1_col as usize))
                                             .map(|cell| cell.kc)
                                             .unwrap_or(0);
                                         let kc2 = shared
                                             .config
-                                            .and_then(|c| c.layers.get(a.layer as usize).or_else(|| c.layers.first()))
+                                            .and_then(|c| c.layers.get(bind_layer).or_else(|| c.layers.first()))
                                             .and_then(|rows| rows.get(a.key2_row as usize))
                                             .and_then(|row| row.get(a.key2_col as usize))
                                             .map(|cell| cell.kc)
@@ -656,6 +680,9 @@ pub fn draw(
                                 });
                             });
                         });
+                    }
+                    if let Some(target_layer) = edit_layer_target {
+                        *shared.layer = target_layer;
                     }
                 }
 
@@ -705,7 +732,7 @@ pub fn draw(
                                 ui.label(format!("tap {}", kc_name(t.tap)));
                                 ui.label(format!("hold {}", kc_name(t.hold)));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if danger_btn(ui, "X").clicked() {
+                                    if danger_btn(ui, "Delete").clicked() {
                                         actions.push(TabAction::DeleteTapDance(t.index));
                                     }
                                     if ui.button("Edit").clicked() {
@@ -762,7 +789,7 @@ pub fn draw(
                                     ui.label(txt);
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if danger_btn(ui, "X").clicked() {
+                                    if danger_btn(ui, "Delete").clicked() {
                                         actions.push(TabAction::DeleteDks(d.index));
                                     }
                                     if ui.button("Edit").clicked() {

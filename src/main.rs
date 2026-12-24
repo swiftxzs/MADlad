@@ -71,7 +71,22 @@ enum Commands {
     },
 }
 
+fn guard_cli_against_running_instance() -> Result<(), i32> {
+    let data_dir = paths::data_dir();
+    if instance::is_running(&data_dir) {
+        eprintln!(
+            "MADlad is already running and holds the keyboard HID connection.\n\
+             Quit MADlad from the system tray (or close its window) first, then run this command again."
+        );
+        return Err(1);
+    }
+    Ok(())
+}
+
 fn run_backup_cli() -> i32 {
+    if let Err(code) = guard_cli_against_running_instance() {
+        return code;
+    }
     devices::load_unlocked(&unlocked_boards_path());
     match Mad68::open(OpenOptions::default()) {
         Ok(kb) => match save_backup_to_dir(&kb, &backups_dir()) {
@@ -92,6 +107,9 @@ fn run_backup_cli() -> i32 {
 }
 
 fn run_restore_cli(file: PathBuf, apply: bool, force: bool) -> i32 {
+    if let Err(code) = guard_cli_against_running_instance() {
+        return code;
+    }
     devices::load_unlocked(&unlocked_boards_path());
     let raw = match std::fs::read_to_string(&file) {
         Ok(r) => r,
@@ -177,9 +195,14 @@ fn main() -> eframe::Result<()> {
         std::process::exit(code);
     }
 
+    // Ensure the data directory exists before claiming the single-instance lock
+    // so first-run and subsequent launches normalize to the exact same path.
+    let data_dir = paths::data_dir();
+    let _ = std::fs::create_dir_all(&data_dir);
+
     // Two copies would poll the keyboard and switch profiles against each other.
     // A background start (--minimized) does not pull the running one forward.
-    let Some(instance) = instance::claim(&paths::data_dir(), !cli.minimized) else {
+    let Some(instance) = instance::claim(&data_dir, !cli.minimized) else {
         return Ok(());
     };
 

@@ -531,6 +531,7 @@ pub fn draw(
             );
         }
         PerfSubtab::Performance => {
+            let mut changed = false;
             ui.columns(2, |cols| {
                 let items: [(&str, &str, &mut bool); 6] = [
                     (
@@ -573,7 +574,9 @@ pub fn draw(
                             ui.label(RichText::new(desc).color(INK_3).size(12.0));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                            toggle_switch(ui, flag);
+                            if toggle_switch(ui, flag).changed() {
+                                changed = true;
+                            }
                         });
                     });
                     col_ui.add_space(12.0);
@@ -586,8 +589,18 @@ pub fn draw(
                 let mut gm = draft.game_mode as i32;
                 if ui.add(egui::DragValue::new(&mut gm).range(0..=255)).changed() {
                     draft.game_mode = gm as u8;
+                    changed = true;
                 }
-                if primary_btn(ui, "Apply to profile").clicked() {
+                if changed {
+                    draft.switches_dirty = true;
+                }
+                let apply_lbl = if draft.switches_dirty {
+                    "Apply to profile *"
+                } else {
+                    "Apply to profile"
+                };
+                if primary_btn(ui, apply_lbl).clicked() {
+                    draft.switches_dirty = false;
                     let cur = shared
                         .edit_doc
                         .and_then(|p| p.performance.clone())

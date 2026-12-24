@@ -16,17 +16,27 @@
 
     <!-- Close any running tray instance before upgrade/uninstall so MADlad.exe is not locked. -->
     <CustomAction Id="CloseRunningApp"
-                  Directory="INSTALLFOLDER"
-                  ExeCommand="cmd.exe /c taskkill /IM MADlad.exe &gt;nul 2&gt;&amp;1 || exit /b 0"
+                  Directory="SystemFolder"
+                  ExeCommand="cmd.exe /c taskkill /F /IM MADlad.exe &gt;nul 2&gt;&amp;1 || exit /b 0"
                   Execute="immediate"
                   Return="ignore" />
+
+    <!-- Remove opt-in Run key only on full uninstall (never on install or upgrade). -->
+    <CustomAction Id="RemoveAutostartOnUninstall"
+                  Directory="SystemFolder"
+                  ExeCommand="cmd.exe /c reg.exe delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v MADlad /f &gt;nul 2&gt;&amp;1 || exit /b 0"
+                  Execute="immediate"
+                  Return="ignore" />
+
     <InstallExecuteSequence>
       <Custom Action="CloseRunningApp" Before="InstallValidate" />
+      <Custom Action="RemoveAutostartOnUninstall" After="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
 
     <Icon Id="AppIcon.ico" SourceFile="assets\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
 
+    <StandardDirectory Id="SystemFolder" />
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="UserPrograms" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="MADlad" />
@@ -41,8 +51,6 @@
         <File Id="VersionIni" Source="version.ini" />
         <RegistryValue Root="HKCU" Key="Software\MADlad" Name="InstallDir"
                        Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
-        <RemoveRegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
-                             Name="MADlad" />
         <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="MADlad"
                   Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
         <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />

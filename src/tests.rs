@@ -223,6 +223,7 @@ struct MockState {
     game_mode: u8,
     bottom_optimize: u8,
     sent_flash_ops: Vec<u8>,
+    save_lighting_calls: usize,
     pending_reply: Option<[u8; crate::protocol::REPORT_SIZE]>,
 }
 
@@ -252,6 +253,7 @@ impl MockKeyboard {
                 game_mode: 0,
                 bottom_optimize: 0,
                 sent_flash_ops: Vec::new(),
+                save_lighting_calls: 0,
                 pending_reply: None,
             }),
         }
@@ -367,12 +369,18 @@ impl crate::device::HidTransport for MockKeyboard {
             Some(Cmd::SetKeyboardValue) if pkt[1] == CUSTOM_CHANNEL => {
                 reply[1] = CUSTOM_CHANNEL;
                 reply[2] = pkt[2];
-                if matches!(
-                    Vendor::from_u8(pkt[2]),
-                    Some(Vendor::BufferTogTh) | Some(Vendor::BufferRt)
-                ) {
-                    st.sent_flash_ops.push(pkt[BULK_FLASH_OP_AT]);
+                match Vendor::from_u8(pkt[2]) {
+                    Some(Vendor::BufferTogTh) | Some(Vendor::BufferRt) => {
+                        st.sent_flash_ops.push(pkt[BULK_FLASH_OP_AT]);
+                    }
+                    Some(Vendor::SaveLamplight) => {
+                        st.save_lighting_calls += 1;
+                    }
+                    _ => {}
                 }
+            }
+            Some(Cmd::CustomSetValue) => {
+                reply[1] = pkt[1];
             }
             _ => {}
         }
@@ -482,4 +490,255 @@ fn emergency_backup_round_trips_and_rejects_corrupted_sha256() {
     // Corrupt keymap sha256 and ensure plan_restore rejects it.
     json["keymap"]["sha256"] = serde_json::Value::String("deadbeef".into());
     assert!(plan_restore(&kb, &json).is_err());
+}
+
+struct SharedMockTransport(std::sync::Arc<MockKeyboard>);
+
+impl crate::device::HidTransport for SharedMockTransport {
+    fn write_report(&self, data: &[u8]) -> Result<usize, String> {
+        self.0.write_report(data)
+    }
+    fn read_report(&self, buf: &mut [u8], timeout_ms: i32) -> Result<usize, String> {
+        self.0.read_report(buf, timeout_ms)
+    }
+}
+
+#[test]
+fn set_allow_unverified_toggles_writes_live_on_open_handle() {
+    use crate::device::{Mad68, OpenOptions};
+
+    let mut spec = crate::devices::default_board();
+    spec.verified = false;
+    let mock = MockKeyboard::new(spec.rows, spec.cols);
+    let mut kb = Mad68::from_transport(
+        Box::new(mock),
+        OpenOptions {
+            writes: true,
+            allow_unverified: false,
+            ..Default::default()
+        },
+        spec,
+    );
+
+    assert!(!kb.writes_allowed());
+    let err = kb.write_actuation_mm(0, 0, 1.2).unwrap_err();
+    assert!(
+        err.contains("Device tab"),
+        "expected lock error to point to Device tab, got: {err}"
+    );
+
+    kb.set_allow_unverified(true);
+    assert!(kb.writes_allowed());
+    assert!(kb.write_actuation_mm(0, 0, 1.2).is_ok());
+
+    kb.set_allow_unverified(false);
+    assert!(!kb.writes_allowed());
+    assert!(kb.write_actuation_mm(0, 0, 1.2).is_err());
+}
+
+#[test]
+fn unique_profile_name_uses_safe_suffix_and_respects_length_limit() {
+    use crate::profile::unique_profile_name;
+
+    let dir = std::env::temp_dir().join(format!("madlad-uniq-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    std::fs::write(dir.join("FPS.json"), "{}").unwrap();
+    std::fs::write(dir.join("FPS_2.json"), "{}").unwrap();
+    let next = unique_profile_name(&dir, "FPS");
+    assert_eq!(next, "FPS_3");
+    assert!(safe_profile_name(&next).is_ok());
+
+    let max_name = "A".repeat(40);
+    std::fs::write(dir.join(format!("{max_name}.json")), "{}").unwrap();
+    let long_next = unique_profile_name(&dir, &max_name);
+    assert!(long_next.len() <= 40, "name exceeded 40 chars: {long_next}");
+    assert!(long_next.ends_with("_2"));
+    assert!(safe_profile_name(&long_next).is_ok());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sampler_clear_preview_prevents_stale_preview_running_after_cal_close() {
+    use crate::device::{Mad68, OpenOptions};
+    use crate::sampler::Sampler;
+    use std::sync::{Arc, Mutex};
+
+    let spec = crate::devices::default_board();
+    let mock = MockKeyboard::new(spec.rows, spec.cols);
+    let mut kb = Mad68::from_transport(
+        Box::new(mock),
+        OpenOptions {
+            writes: true,
+            ..Default::default()
+        },
+        spec,
+    );
+
+    let sampler = Sampler::new(std::env::temp_dir(), 0.03);
+    let order: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+
+    // Queue a slider preview, then clear previews and submit CalClose restore.
+    let o1 = Arc::clone(&order);
+    sampler.submit_latest_preview(move |_kb| {
+        o1.lock().unwrap().push("stale_preview");
+        Ok(())
+    });
+    assert!(sampler.has_pending_preview());
+
+    sampler.clear_preview();
+    assert!(!sampler.has_pending_preview());
+
+    let o2 = Arc::clone(&order);
+    sampler.submit_async(
+        move |_kb| {
+            o2.lock().unwrap().push("restore");
+            Ok(())
+        },
+        |_| {},
+    );
+    sampler.drain_jobs_for_test(&mut kb);
+
+    assert_eq!(*order.lock().unwrap(), vec!["restore"]);
+
+    // Subsequent previews after clear_preview still execute normally.
+    let o3 = Arc::clone(&order);
+    sampler.submit_latest_preview(move |_kb| {
+        o3.lock().unwrap().push("fresh_preview");
+        Ok(())
+    });
+    sampler.drain_jobs_for_test(&mut kb);
+    assert_eq!(*order.lock().unwrap(), vec!["restore", "fresh_preview"]);
+}
+
+#[test]
+fn atomic_write_handles_rapid_and_concurrent_updates_cleanly() {
+    let dir = std::env::temp_dir().join(format!("madlad-atomic-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let handles: Vec<_> = (0..4)
+        .map(|t| {
+            let d = dir.clone();
+            std::thread::spawn(move || {
+                let target = d.join(format!("file-{t}.json"));
+                for i in 0..25 {
+                    let body = format!("{{\"t\":{t},\"i\":{i}}}");
+                    crate::paths::atomic_write(&target, body.as_bytes()).unwrap();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    for t in 0..4 {
+        let content = std::fs::read_to_string(dir.join(format!("file-{t}.json"))).unwrap();
+        assert_eq!(content, format!("{{\"t\":{t},\"i\":24}}"));
+    }
+    let leftover_tmp = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|e| e.file_name().to_string_lossy().ends_with(".tmp"));
+    assert!(!leftover_tmp, "temporary files should not remain");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn backup_restore_checks_color_bounds_tolerance_and_persists_to_flash() {
+    use crate::backup::{apply_restore, emergency_backup, plan_restore};
+    use crate::device::{Mad68, OpenOptions};
+    use crate::protocol::FlashOp;
+    use std::sync::Arc;
+
+    let spec = crate::devices::default_board();
+    let mock = Arc::new(MockKeyboard::new(spec.rows, spec.cols));
+    let kb = Mad68::from_transport(
+        Box::new(SharedMockTransport(Arc::clone(&mock))),
+        OpenOptions {
+            writes: true,
+            ..Default::default()
+        },
+        spec,
+    );
+
+    let dir = std::env::temp_dir().join(format!("madlad-restore-test-{}", std::process::id()));
+    let path = emergency_backup(&kb, &dir).unwrap();
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+    // Small RGB delta within COLOR_TOLERANCE should not trigger a false diff.
+    json["features"]["key_colors"][0] = serde_json::json!([250, 250, 250]);
+    let tol_changes = plan_restore(&kb, &json).unwrap();
+    assert!(
+        tol_changes.key_colors.is_none(),
+        "color delta within tolerance should not diff"
+    );
+
+    // Mismatched key_colors length must be rejected.
+    let mut bad_len = json.clone();
+    bad_len["features"]["key_colors"] = serde_json::json!(vec![[255u8, 255, 255]; 10]);
+    assert!(plan_restore(&kb, &bad_len).is_err());
+
+    // Real actuation + lighting changes must commit to flash & save lighting.
+    json["actuation"][0]["mm"] = serde_json::json!(0.80);
+    json["features"]["key_colors"][0] = serde_json::json!([0, 0, 255]);
+    let changes = plan_restore(&kb, &json).unwrap();
+    assert_eq!(changes.actuation.len(), 1);
+    assert!(changes.key_colors.is_some());
+
+    apply_restore(&kb, &changes).unwrap();
+    let st = mock.state.lock().unwrap();
+    assert!(
+        st.sent_flash_ops.contains(&(FlashOp::EraseAndWrite as u8)),
+        "apply_restore must commit actuation/RT changes to flash"
+    );
+    assert_eq!(
+        st.save_lighting_calls, 1,
+        "apply_restore must persist lighting changes via save_lighting"
+    );
+}
+
+#[test]
+fn dks_toggle_stage_keeps_bits_in_sync_with_status() {
+    use crate::features::DksAction;
+
+    let mut act = DksAction::from_keycode(0x04, 0);
+    act.toggle_stage(0);
+    act.toggle_stage(2);
+    assert_eq!(act.status, 0b0101);
+    assert_eq!(act, DksAction::from_keycode(0x04, 0b0101));
+
+    act.toggle_stage(0);
+    assert_eq!(act.status, 0b0100);
+    assert_eq!(act, DksAction::from_keycode(0x04, 0b0100));
+}
+
+#[cfg(windows)]
+#[test]
+fn instance_event_name_matches_before_and_after_data_dir_creation() {
+    let dir = std::env::temp_dir().join(format!("madlad-inst-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let before = crate::instance::event_name(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let after = crate::instance::event_name(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(before, after);
+}
+
+#[test]
+fn board_names_contain_no_escaped_spaces() {
+    let b1 = crate::devices::lookup(0x10B8).unwrap();
+    assert_eq!(b1.name, "MAD 68 LIGHT");
+    let b2 = crate::devices::lookup(0x10BC).unwrap();
+    assert_eq!(b2.name, "MAD 60 Pro");
+    assert!(!b2.verified);
 }

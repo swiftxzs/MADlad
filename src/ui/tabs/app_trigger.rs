@@ -3,7 +3,9 @@ use egui::{CornerRadius, RichText, Stroke};
 use crate::profile::TriggerRule;
 use crate::ui::state::{AppTriggerDraft, SharedViewRefs};
 use crate::ui::tabs::TabAction;
-use crate::ui::theme::{panel_frame, primary_btn, ACCENT, BORDER, INK, INK_2, INK_3};
+use crate::ui::theme::{
+    panel_frame, primary_btn, section_heading, BORDER, DANGER, INK, INK_2, INK_3,
+};
 
 pub fn draw(
     ui: &mut egui::Ui,
@@ -21,11 +23,11 @@ pub fn draw(
 
     panel_frame().show(ui, |ui| {
         ui.set_max_width(840.0);
-        crate::ui::theme::overline(ui, "APP TRIGGER");
+        section_heading(ui, "Automatic profile switching");
         ui.add_space(4.0);
         ui.label(
             RichText::new(format!(
-                "Choose the program that switches the keyboard to {editing}. Leave blank for a profile you only pick by hand."
+                "Choose the programs that switch the keyboard to {editing}. Leave blank for a profile you only select manually."
             ))
             .color(INK_3)
             .size(12.5),
@@ -49,7 +51,15 @@ pub fn draw(
             .inner_margin(egui::Margin::symmetric(14, 12))
             .show(ui, |ui| {
                 let mut chk = is_default;
-                if ui.checkbox(&mut chk, RichText::new("Make this the default profile").strong().color(INK)).changed() {
+                if ui
+                    .checkbox(
+                        &mut chk,
+                        RichText::new("Make this the default profile")
+                            .strong()
+                            .color(INK),
+                    )
+                    .changed()
+                {
                     actions.push(TabAction::SetDefaultProfile {
                         name: editing.to_string(),
                         make_default: chk,
@@ -66,7 +76,7 @@ pub fn draw(
         ui.add_enabled_ui(!is_default, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let selected_label = if draft.running_procs.is_empty() {
-                    "— running programs —".to_string()
+                    "— Running programs —".to_string()
                 } else {
                     let p = &draft.running_procs[draft
                         .selected_proc_idx
@@ -82,9 +92,13 @@ pub fn draw(
                         for (idx, p) in draft.running_procs.iter().enumerate() {
                             let title: String = p.title.chars().take(40).collect();
                             let lbl = format!("{}  —  {}", p.exe, title);
-                            if ui.selectable_label(draft.selected_proc_idx == idx, lbl).clicked() {
+                            if ui
+                                .selectable_label(draft.selected_proc_idx == idx, lbl)
+                                .clicked()
+                            {
                                 draft.selected_proc_idx = idx;
-                                let target = draft.focused_row.min(draft.rows.len().saturating_sub(1));
+                                let target =
+                                    draft.focused_row.min(draft.rows.len().saturating_sub(1));
                                 if let Some(row) = draft.rows.get_mut(target) {
                                     row.exe = p.exe.clone();
                                 }
@@ -103,26 +117,33 @@ pub fn draw(
             ui.add_space(12.0);
             let mut remove_idx: Option<usize> = None;
             for (i, row) in draft.rows.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("executable").color(INK_2));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Executable").color(INK_2));
                     let r1 = ui.add(
                         egui::TextEdit::singleline(&mut row.exe)
                             .hint_text("e.g. cs2.exe")
-                            .desired_width(210.0),
+                            .desired_width(190.0),
                     );
                     if r1.gained_focus() {
                         draft.focused_row = i;
                     }
-                    ui.label(RichText::new("window title contains").color(INK_2));
+                    ui.label(RichText::new("Window title contains").color(INK_2));
                     let r2 = ui.add(
                         egui::TextEdit::singleline(&mut row.title)
-                            .hint_text("optional")
-                            .desired_width(200.0),
+                            .hint_text("Optional")
+                            .desired_width(180.0),
                     );
                     if r2.gained_focus() {
                         draft.focused_row = i;
                     }
-                    if ui.button("X").on_hover_text("Remove this app").clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Remove").size(12.0).color(DANGER))
+                                .frame(false),
+                        )
+                        .on_hover_text("Remove this app rule")
+                        .clicked()
+                    {
                         remove_idx = Some(i);
                     }
                 });
@@ -139,7 +160,7 @@ pub fn draw(
                     .cloned()
                     .collect();
                 actions.push(TabAction::SaveTriggers(clean));
-                actions.push(TabAction::Toast("app removed".into(), false));
+                actions.push(TabAction::Toast("App trigger removed".into(), false));
             }
 
             ui.add_space(8.0);
@@ -163,29 +184,28 @@ pub fn draw(
                     let count = clean.len();
                     actions.push(TabAction::SaveTriggers(clean));
                     let msg = if count == 0 {
-                        "triggers cleared".to_string()
+                        "Triggers cleared".to_string()
                     } else if count == 1 {
-                        "1 app bound".to_string()
+                        "1 app trigger saved".to_string()
                     } else {
-                        format!("{count} apps bound")
+                        format!("{count} app triggers saved")
                     };
                     actions.push(TabAction::Toast(msg, false));
                 }
                 if ui.button("Clear all").clicked() {
                     draft.rows = vec![TriggerRule::default()];
                     actions.push(TabAction::SaveTriggers(Vec::new()));
-                    actions.push(TabAction::Toast("triggers cleared".into(), false));
+                    actions.push(TabAction::Toast("Triggers cleared".into(), false));
                 }
             });
         });
 
         ui.add_space(12.0);
         let footer = if is_default {
-            format!("{editing} is the fallback, so it is not bound to any app.")
+            format!("{editing} is the fallback profile, so it is not bound to any app.")
         } else {
-            "Any one of these apps activates the profile. Where both fields are filled, both must match.".to_string()
+            "Any one of these apps activates the profile. When both fields are filled, both must match.".to_string()
         };
         ui.label(RichText::new(footer).color(INK_3).size(12.0));
     });
-    let _ = ACCENT;
 }

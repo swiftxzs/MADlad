@@ -2,7 +2,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -777,7 +777,8 @@ pub struct Sampler {
     active_profile: Arc<Mutex<Option<String>>>,
     reset_flag: Arc<AtomicBool>,
     keymap_dirty: Arc<AtomicBool>,
-    latest_preview: Mutex<Option<JobFn>>,
+    preview_epoch: AtomicU64,
+    latest_preview: Mutex<Option<(u64, JobFn)>>,
     job_tx: mpsc::SyncSender<JobMsg>,
     job_rx: Mutex<Option<mpsc::Receiver<JobMsg>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
@@ -804,6 +805,7 @@ impl Sampler {
             active_profile: Arc::new(Mutex::new(None)),
             reset_flag: Arc::new(AtomicBool::new(false)),
             keymap_dirty: Arc::new(AtomicBool::new(false)),
+            preview_epoch: AtomicU64::new(0),
             latest_preview: Mutex::new(None),
             job_tx,
             job_rx: Mutex::new(Some(job_rx)),
@@ -919,17 +921,41 @@ impl Sampler {
         }
     }
 
+    /// Discards any pending slider preview so a subsequent non-preview write
+    /// (such as restoring lighting on modal close or applying a profile) cannot
+    /// be overwritten by an earlier preview.
+    pub fn clear_preview(&self) {
+        self.preview_epoch.fetch_add(1, Ordering::SeqCst);
+        *self.latest_preview.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// Coalesced "latest-wins" async write for rapid UI slider drags (e.g. LED
     /// calibration or brightness/speed previews). Supersedes any unexecuted preview.
     pub fn submit_latest_preview<F>(&self, f: F)
     where
         F: FnOnce(&mut Mad68) -> Result<(), String> + Send + 'static,
     {
+        let epoch = self.preview_epoch.load(Ordering::SeqCst);
         let job: JobFn = Box::new(move |kb| {
             let _ = kb.and_then(f);
         });
-        *self.latest_preview.lock().unwrap_or_else(|e| e.into_inner()) = Some(job);
+        *self.latest_preview.lock().unwrap_or_else(|e| e.into_inner()) = Some((epoch, job));
         let _ = self.job_tx.try_send(JobMsg::WakePreview);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_preview(&self) -> bool {
+        self.latest_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drain_jobs_for_test(&self, kb: &mut Mad68) {
+        if let Some(ref rx) = *self.job_rx.lock().unwrap_or_else(|e| e.into_inner()) {
+            self.drain_jobs(rx, kb);
+        }
     }
 
     fn drain_jobs(&self, rx: &mpsc::Receiver<JobMsg>, kb: &mut Mad68) {
@@ -948,14 +974,17 @@ impl Sampler {
             }
         }
         if !self.stop.load(Ordering::Relaxed) {
-            if let Some(preview) = self
+            let cur_epoch = self.preview_epoch.load(Ordering::SeqCst);
+            let pending = self
                 .latest_preview
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .take()
-            {
-                preview(Ok(&mut *kb));
-                ran = true;
+                .take();
+            if let Some((epoch, preview)) = pending {
+                if epoch == cur_epoch {
+                    preview(Ok(&mut *kb));
+                    ran = true;
+                }
             }
         }
         if ran {
@@ -984,7 +1013,7 @@ impl Sampler {
 
     fn fail_pending_jobs(&self, rx: &mpsc::Receiver<JobMsg>, reason: &str) {
         let mut ran = false;
-        if let Some(preview) = self
+        if let Some((_, preview)) = self
             .latest_preview
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1111,7 +1140,7 @@ impl Sampler {
                             self.notify_ui();
                         }
                         Ok(JobMsg::WakePreview) => {
-                            if let Some(preview) = self
+                            if let Some((_, preview)) = self
                                 .latest_preview
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())

@@ -69,6 +69,32 @@ pub fn safe_profile_name(name: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+/// Picks a `safe_profile_name`-compliant name that does not collide with an
+/// existing `.json` file in `profile_dir`, keeping the total length `<= 40`.
+pub fn unique_profile_name(profile_dir: &Path, base: &str) -> String {
+    let base = safe_profile_name(base).unwrap_or_else(|_| "Profile".to_string());
+    if !profile_dir.join(format!("{base}.json")).exists() {
+        return base;
+    }
+    let mut n = 2usize;
+    loop {
+        let suffix = format!("_{n}");
+        let max_stem = 40usize.saturating_sub(suffix.len());
+        let mut stem: String = base.chars().take(max_stem).collect();
+        stem = stem.trim_end().to_string();
+        if stem.is_empty() {
+            stem = "Profile".to_string();
+        }
+        let candidate = format!("{stem}{suffix}");
+        if safe_profile_name(&candidate).is_ok()
+            && !profile_dir.join(format!("{candidate}.json")).exists()
+        {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 pub fn fit_key_colors(colors: &[[u8; 3]], rows: usize, cols: usize) -> Vec<[u8; 3]> {
     let total = rows * cols;
     let src_cols = if rows > 0 && colors.len().is_multiple_of(rows) && !colors.is_empty() {

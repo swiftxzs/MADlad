@@ -3,7 +3,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -90,7 +90,9 @@ fn truncate_utf16(s: &str, max_units: usize) -> String {
 pub struct TrayController {
     tray: TrayIcon,
     id_map: Arc<Mutex<HashMap<MenuId, TrayAction>>>,
-    last_signature: String,
+    last_icon_health: Option<SwitcherHealth>,
+    last_tooltip: String,
+    last_menu_signature: String,
     cached_profiles: Vec<String>,
     cached_active_profile: Option<String>,
     cached_active_has_keymap: bool,
@@ -153,7 +155,9 @@ impl TrayController {
         Ok(Self {
             tray,
             id_map,
-            last_signature: String::new(),
+            last_icon_health: None,
+            last_tooltip: String::new(),
+            last_menu_signature: String::new(),
             cached_profiles: Vec::new(),
             cached_active_profile: None,
             cached_active_has_keymap: false,
@@ -188,33 +192,21 @@ impl TrayController {
         let profiles = &self.cached_profiles;
         let active_has_keymap = self.cached_active_has_keymap;
 
+        if self.last_icon_health.as_ref() != Some(&status.health) {
+            self.last_icon_health = Some(status.health.clone());
+            let icon = match status.health {
+                SwitcherHealth::Active => &self.active_icon,
+                SwitcherHealth::Paused => &self.paused_icon,
+                SwitcherHealth::Error => &self.error_icon,
+            };
+            let _ = self.tray.set_icon(Some(icon.clone()));
+        }
+
         let fg_exe = status
             .current_app
             .as_ref()
             .map(|a| a.exe.as_str())
             .unwrap_or("");
-        let sig = format!(
-            "{:?}|{}|{:?}|{}|{}|{}|{}",
-            status.health,
-            status.enabled,
-            status.active_profile,
-            fg_exe,
-            status.last_note,
-            profiles.join(","),
-            active_has_keymap
-        );
-        if sig == self.last_signature {
-            return;
-        }
-        self.last_signature = sig;
-
-        let icon = match status.health {
-            SwitcherHealth::Active => &self.active_icon,
-            SwitcherHealth::Paused => &self.paused_icon,
-            SwitcherHealth::Error => &self.error_icon,
-        };
-        let _ = self.tray.set_icon(Some(icon.clone()));
-
         let mut parts = vec![format!(
             "MADlad - {}",
             status.active_profile.as_deref().unwrap_or("?")
@@ -229,19 +221,33 @@ impl TrayController {
             parts.push(status.last_note.clone());
         }
         let tip = truncate_utf16(&parts.join("\n"), 127);
-        let _ = self.tray.set_tooltip(Some(tip));
+        if tip != self.last_tooltip {
+            self.last_tooltip = tip.clone();
+            let _ = self.tray.set_tooltip(Some(tip));
+        }
+
+        // Only rebuild the Win32 menu when actual menu entries change — never on
+        // every Alt-Tab foreground window change.
+        let menu_sig = format!(
+            "{}|{:?}|{}|{}",
+            status.enabled,
+            status.active_profile,
+            profiles.join(","),
+            active_has_keymap
+        );
+        if menu_sig == self.last_menu_signature {
+            return;
+        }
+        self.last_menu_signature = menu_sig;
 
         let menu = Menu::new();
         let mut new_map = HashMap::new();
 
         let active_lbl = format!(
             "Active: {}",
-            status.active_profile.as_deref().unwrap_or("unknown")
+            status.active_profile.as_deref().unwrap_or("none")
         );
         let _ = menu.append(&MenuItem::new(active_lbl, false, None));
-        if !fg_exe.is_empty() {
-            let _ = menu.append(&MenuItem::new(format!("Foreground: {fg_exe}"), false, None));
-        }
         let _ = menu.append(&PredefinedMenuItem::separator());
 
         let auto_item = CheckMenuItem::new("Auto-switch", true, status.enabled, None);
@@ -298,6 +304,7 @@ pub struct TrayService {
     pub events: Sender<AsyncEvent>,
     pub sampler: Arc<Sampler>,
     pub switcher: Arc<Switcher>,
+    pub quit_requested: Arc<AtomicBool>,
     pub profile_dir: PathBuf,
     pub hwnd: isize,
     pub ctx: egui::Context,
@@ -383,13 +390,16 @@ impl TrayService {
                 self.controller.invalidate_cache();
             }
             TrayAction::Quit => {
-                // Remove the icon and stop workers cleanly before exiting so no
-                // in-flight HID flash/config write is cut off mid-transfer.
+                // Tear down the tray icon and request clean eframe shutdown so
+                // main() joins both the sampler and switcher threads cleanly.
                 kill_timer();
                 let _ = self.controller.tray.set_visible(false);
+                self.quit_requested.store(true, Ordering::Relaxed);
                 self.switcher.stop();
-                self.sampler.stop_and_join();
-                std::process::exit(0);
+                self.sampler.stop();
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.ctx.request_repaint();
+                post_close_window(self.hwnd);
             }
         }
     }
@@ -476,4 +486,16 @@ pub fn show_window(hwnd: isize) {
             SetForegroundWindow(hwnd);
         }
     }
+}
+
+pub fn post_close_window(hwnd: isize) {
+    #[cfg(windows)]
+    if hwnd != 0 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+        unsafe {
+            let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+    }
+    let _ = hwnd;
 }

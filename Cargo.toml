@@ -2,7 +2,8 @@
 name = "MADlad"
 version = "1.0.0"
 edition = "2021"
-description = "Native Rust + egui local driver and configurator for Madlions HE magnetic-switch keyboards"
+rust-version = "1.88"
+description = "Native Rust + egui local driver and configurator for Madlions HE keyboards"
 license = "GPL-3.0-only"
 repository = "https://github.com/swiftxzs/MADlad"
 

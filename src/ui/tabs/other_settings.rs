@@ -2,7 +2,7 @@ use egui::RichText;
 
 use crate::ui::state::SharedViewRefs;
 use crate::ui::tabs::TabAction;
-use crate::ui::theme::{danger_btn, panel_frame, primary_btn, primary_btn_enabled, INK, INK_3};
+use crate::ui::theme::{danger_btn, panel_frame, primary_btn_enabled, INK, INK_3, WARN};
 
 pub const FIRMWARE_URL: &str = "https://hub.fgg.com.cn/";
 
@@ -13,8 +13,9 @@ pub fn draw(
     diag_busy: bool,
     actions: &mut Vec<TabAction>,
 ) {
-    let editing = shared.editing_name.unwrap_or("");
+    let editing = shared.editing_name;
     let cfg = shared.config;
+    let connected = shared.snapshot.connected || cfg.is_some();
     let board_name = cfg.map(|c| c.board.as_str()).unwrap_or("Keyboard");
     let proto_ver = cfg.map(|c| c.protocol_version).unwrap_or(0);
     let rows = cfg.map(|c| c.rows).unwrap_or(5);
@@ -26,9 +27,25 @@ pub fn draw(
     ui.vertical_centered(|ui| {
         ui.set_max_width(780.0);
         panel_frame().show(ui, |ui| {
+            let row_text_w = (ui.available_width() - 220.0).max(200.0);
+            let two_btn_text_w = (ui.available_width() - 270.0).max(180.0);
+
+            if !connected {
+                ui.label(
+                    RichText::new(
+                        "Keyboard is currently offline. Reconnect it to run diagnostics, backups, or factory reset.",
+                    )
+                    .color(WARN)
+                    .size(12.5),
+                );
+                ui.add_space(6.0);
+                ui.separator();
+            }
+
             // Row 1: Firmware info
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
+                    ui.set_max_width(row_text_w);
                     ui.label(
                         RichText::new(format!("{board_name} · protocol version {proto_ver}"))
                             .strong()
@@ -36,7 +53,7 @@ pub fn draw(
                     );
                     ui.label(
                         RichText::new(format!(
-                            "{rows} x {cols} matrix, {total} keys. Flashing is not implemented here; the official configurator does it."
+                            "{rows} x {cols} matrix, {total} keys. Firmware flashing is not implemented here; use the official configurator."
                         ))
                         .color(INK_3)
                         .size(12.5),
@@ -58,7 +75,7 @@ pub fn draw(
             // Row 2: Diagnostic board report
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_max_width(520.0);
+                    ui.set_max_width(row_text_w);
                     ui.label(RichText::new("Send a board report").strong().color(INK));
                     ui.label(
                         RichText::new(if verified {
@@ -69,10 +86,10 @@ pub fn draw(
                         .color(INK_3)
                         .size(12.5),
                     );
-                    ui.checkbox(diag_write_probe, "Include a write test");
+                    ui.add_enabled(connected, egui::Checkbox::new(diag_write_probe, "Include a write test"));
                     ui.label(
                         RichText::new(
-                            "Writes one actuation value, reads it back and restores it. Volatile, so it costs no flash and would not survive a replug even if it failed.",
+                            "Writes one actuation value, reads it back, and restores it. Volatile, so it costs no flash and will not survive a replug even if it fails.",
                         )
                         .color(INK_3)
                         .size(11.5),
@@ -88,10 +105,11 @@ pub fn draw(
                     } else {
                         "Generate report..."
                     };
+                    let can_run = connected && !diag_busy;
                     let clicked = if verified {
-                        ui.add_enabled(!diag_busy, egui::Button::new(lbl)).clicked()
+                        ui.add_enabled(can_run, egui::Button::new(lbl)).clicked()
                     } else {
-                        primary_btn_enabled(ui, !diag_busy, lbl).clicked()
+                        primary_btn_enabled(ui, can_run, lbl).clicked()
                     };
                     if clicked {
                         actions.push(TabAction::GenerateDiagReport {
@@ -102,11 +120,11 @@ pub fn draw(
             });
 
             // Row 3: Unlock unverified board
-            if !verified {
+            if cfg.is_some() && !verified {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.set_max_width(520.0);
+                        ui.set_max_width(row_text_w);
                         ui.label(
                             RichText::new(if unlocked {
                                 "Writing is unlocked on this board"
@@ -143,8 +161,7 @@ pub fn draw(
             // Row 4: Full onboard backup & restore
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    // Leaves room for the two buttons on the right.
-                    ui.set_max_width((ui.available_width() - 260.0).max(160.0));
+                    ui.set_max_width(two_btn_text_w);
                     ui.label(RichText::new("Onboard backup & restore").strong().color(INK));
                     ui.label(
                         RichText::new(
@@ -155,39 +172,45 @@ pub fn draw(
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Restore backup...").clicked() {
+                    if ui
+                        .add_enabled(connected, egui::Button::new("Restore backup..."))
+                        .clicked()
+                    {
                         actions.push(TabAction::RestoreFromBackupFile);
                     }
-                    if primary_btn(ui, "Take backup").clicked() {
+                    if primary_btn_enabled(ui, connected, "Take backup").clicked() {
                         actions.push(TabAction::TakeBackup);
                     }
                 });
             });
 
-            ui.separator();
-
-            // Row 5: Export profile
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(format!("Export {editing}")).strong().color(INK));
-                    ui.label(
-                        RichText::new("Saves this one profile to a file you can share.")
-                            .color(INK_3)
-                            .size(12.5),
-                    );
+            // Row 5: Export profile (only when a profile is selected)
+            if let Some(prof_name) = editing {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width(row_text_w);
+                        ui.label(RichText::new(format!("Export {prof_name}")).strong().color(INK));
+                        ui.label(
+                            RichText::new("Saves this one profile to a file you can share.")
+                                .color(INK_3)
+                                .size(12.5),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Export profile...").clicked() {
+                            actions.push(TabAction::ExportProfile(prof_name.to_string()));
+                        }
+                    });
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Export profile...").clicked() {
-                        actions.push(TabAction::ExportProfile(editing.to_string()));
-                    }
-                });
-            });
+            }
 
             ui.separator();
 
             // Row 6: Factory reset
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
+                    ui.set_max_width(row_text_w);
                     ui.label(RichText::new("Restore factory settings").strong().color(INK));
                     ui.label(
                         RichText::new(
@@ -198,9 +221,11 @@ pub fn draw(
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if danger_btn(ui, "Factory reset...").clicked() {
-                        actions.push(TabAction::RequestFactoryReset);
-                    }
+                    ui.add_enabled_ui(connected, |ui| {
+                        if danger_btn(ui, "Factory reset...").clicked() {
+                            actions.push(TabAction::RequestFactoryReset);
+                        }
+                    });
                 });
             });
         });

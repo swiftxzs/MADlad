@@ -1,7 +1,10 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Kept from before the rename, so existing profiles and backups stay in use.
 const DATA_FOLDER: &str = "OpenMAD";
+
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn is_dev_checkout() -> bool {
     #[cfg(debug_assertions)]
@@ -31,7 +34,8 @@ pub fn atomic_write(path: &std::path::Path, content: &[u8]) -> Result<(), String
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
-    let tmp = path.with_file_name(format!(".{file_name}.{pid}.{nanos}.tmp"));
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{file_name}.{pid}.{nanos}.{seq}.tmp"));
     std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
@@ -41,9 +45,11 @@ pub fn atomic_write(path: &std::path::Path, content: &[u8]) -> Result<(), String
 }
 
 pub fn data_dir() -> PathBuf {
-    if let Ok(custom) = std::env::var("OPENMAD_DATA_DIR") {
-        if !custom.trim().is_empty() {
-            return PathBuf::from(custom);
+    for var in ["MADLAD_DATA_DIR", "OPENMAD_DATA_DIR"] {
+        if let Ok(custom) = std::env::var(var) {
+            if !custom.trim().is_empty() {
+                return PathBuf::from(custom);
+            }
         }
     }
     if is_dev_checkout() {

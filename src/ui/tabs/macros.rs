@@ -6,8 +6,8 @@ use crate::keycodes::{kc_name, parse_key};
 use crate::ui::state::{MacroDraft, SharedViewRefs};
 use crate::ui::tabs::TabAction;
 use crate::ui::theme::{
-    mono, overline, panel_frame, primary_btn, ACCENT, DANGER, INK, INK_2, INK_3, NESTED_BG,
-    ON_ACCENT, RADIUS_CONTROL,
+    mono, panel_frame, primary_btn, primary_btn_enabled, section_heading, ACCENT, DANGER, INK,
+    INK_2, INK_3, NESTED_BG, ON_ACCENT, RADIUS_CONTROL,
 };
 
 pub fn draw(
@@ -27,6 +27,9 @@ pub fn draw(
                 ..
             } = ev
             {
+                let Some(kc) = egui_key_to_hid(key) else {
+                    continue;
+                };
                 let now = Instant::now();
                 if let Some(prev) = draft.last_rec_at {
                     let dt = now.duration_since(prev).as_millis() as u32;
@@ -35,12 +38,11 @@ pub fn draw(
                     }
                 }
                 draft.last_rec_at = Some(now);
-                if let Some(kc) = egui_key_to_hid(key) {
-                    draft.steps.push(MacroStep::key(
-                        if pressed { "down" } else { "up" },
-                        kc,
-                    ));
-                }
+                draft.steps.push(MacroStep::key(
+                    if pressed { "down" } else { "up" },
+                    kc,
+                ));
+                draft.dirty = true;
             }
         }
     }
@@ -54,7 +56,7 @@ pub fn draw(
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
                 panel_frame().show(ui, |ui| {
-                    overline(ui, "MACRO SLOTS");
+                    section_heading(ui, "Slots");
                     ui.add_space(6.0);
                     egui::ScrollArea::vertical()
                         .id_salt("macro_slots")
@@ -79,6 +81,8 @@ pub fn draw(
                                     draft.selected_slot = i;
                                     draft.steps = macros.get(i).cloned().unwrap_or_default();
                                     draft.recording = false;
+                                    draft.last_rec_at = None;
+                                    draft.dirty = false;
                                 }
                             }
                         });
@@ -104,21 +108,37 @@ pub fn draw(
                     };
                     if rec_clicked {
                         draft.recording = !draft.recording;
-                        draft.last_rec_at = Some(Instant::now());
+                        draft.last_rec_at = None;
                         actions.push(TabAction::Toast(
                             if draft.recording {
-                                "recording — type now, click Stop when done".into()
+                                "Recording — press keys, then click Stop recording".into()
                             } else {
-                                "recording stopped".into()
+                                "Recording stopped".into()
                             },
                             false,
                         ));
                     }
                     if ui.button("Clear all").clicked() {
                         draft.steps.clear();
+                        draft.dirty = true;
+                    }
+                    if draft.recording {
+                        ui.label(
+                            RichText::new("Recording active")
+                                .strong()
+                                .color(ACCENT)
+                                .size(12.0),
+                        );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if primary_btn(ui, "Save to board").clicked() {
+                        let save_lbl = if draft.dirty {
+                            "Save to board *"
+                        } else {
+                            "Save to board"
+                        };
+                        let can_save = shared.snapshot.connected && !draft.recording;
+                        if primary_btn_enabled(ui, can_save, save_lbl).clicked() {
+                            draft.dirty = false;
                             actions.push(TabAction::SaveMacroSlot {
                                 index: draft.selected_slot,
                                 steps: draft.steps.clone(),
@@ -203,6 +223,7 @@ pub fn draw(
                     });
                 if let Some(i) = remove_idx {
                     draft.steps.remove(i);
+                    draft.dirty = true;
                 }
 
                 ui.add_space(10.0);
@@ -239,22 +260,27 @@ pub fn draw(
                     }
                     if ui.button("Add step").clicked() {
                         match draft.add_kind.as_str() {
-                            "delay" => draft.steps.push(MacroStep::delay(draft.add_delay_ms)),
+                            "delay" => {
+                                draft.steps.push(MacroStep::delay(draft.add_delay_ms));
+                                draft.dirty = true;
+                            }
                             "text" => {
                                 if draft.add_key_text.is_empty() {
-                                    actions.push(TabAction::Toast("enter text first".into(), true));
+                                    actions.push(TabAction::Toast("Enter text first".into(), true));
                                 } else {
                                     draft.steps.push(MacroStep::text(&draft.add_key_text));
                                     draft.add_key_text.clear();
+                                    draft.dirty = true;
                                 }
                             }
                             kind => {
                                 if let Some(kc) = parse_key(&draft.add_key_text) {
                                     draft.steps.push(MacroStep::key(kind, kc));
                                     draft.add_key_text.clear();
+                                    draft.dirty = true;
                                 } else {
                                     actions
-                                        .push(TabAction::Toast("unrecognized key".into(), true));
+                                        .push(TabAction::Toast("Unrecognized key name or code".into(), true));
                                 }
                             }
                         }

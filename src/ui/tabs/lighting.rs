@@ -5,7 +5,7 @@ use crate::protocol::{effect_meta, BRIGHTNESS_MAX, DEFAULT_EFFECT_SPEED, EFFECTS
 use crate::ui::keyboard::{build_layout, draw_board_with_selbar, populated_indices, BoardMode};
 use crate::ui::state::{LightingDraft, SharedViewRefs};
 use crate::ui::tabs::TabAction;
-use crate::ui::theme::{panel_frame, primary_btn, ACCENT, ACCENT_HI, INK_2, INK_3};
+use crate::ui::theme::{panel_frame, primary_btn, ACCENT, INK_2, INK_3, WARN};
 
 const SWATCHES: &[[u8; 3]] = &[
     [0xe9, 0x1e, 0x8c],
@@ -54,7 +54,7 @@ pub fn draw(
 
     if !per_key {
         ui.label(
-            RichText::new("Per-key colours apply only in 1. Customization.")
+            RichText::new("Per-key colors apply only in 1. Customization.")
                 .color(INK_3)
                 .size(12.0),
         );
@@ -96,11 +96,13 @@ pub fn draw(
                                 .size(11.5)
                                 .color(if on { crate::ui::theme::ON_ACCENT } else { INK_2 }),
                         )
+                        .truncate()
                         .fill(if on { ACCENT } else { crate::ui::theme::NESTED_BG })
                         .min_size(Vec2::new(eff_btn_w, 30.0));
                         let tip = format!(
-                            "effect {}{}{}",
+                            "{}. {}{}{}",
                             eff.id,
+                            eff.name,
                             if eff.uses_color {
                                 " · uses color"
                             } else {
@@ -135,7 +137,7 @@ pub fn draw(
                         draft.effect = n;
                         actions.push(TabAction::PatchLight(make_light(draft)));
                     } else {
-                        actions.push(TabAction::Toast("invalid effect number (0..255)".into(), true));
+                        actions.push(TabAction::Toast("Invalid effect number (0-255)".into(), true));
                     }
                 }
             });
@@ -144,9 +146,9 @@ pub fn draw(
                     "{} — {}, {}.",
                     cur_name,
                     if use_col {
-                        "uses the colour on the right"
+                        "uses the color on the right"
                     } else {
-                        "generates its own colours (colour picker ignored)"
+                        "generates its own colors (color picker ignored)"
                     },
                     if use_spd { "animated" } else { "static (no speed)" }
                 )
@@ -156,9 +158,10 @@ pub fn draw(
             ui.label(RichText::new(meta_desc).color(INK_3).size(12.0));
 
             ui.add_space(14.0);
+            let high_brightness = draft.brightness > ((BRIGHTNESS_MAX as f32) * 0.60).round() as u8;
             ui.label(
-                RichText::new("Above 60% the board may draw enough power to become unstable.")
-                    .color(ACCENT_HI)
+                RichText::new("Above 60%, the board may draw enough power to become unstable.")
+                    .color(if high_brightness { WARN } else { INK_3 })
                     .size(12.0),
             );
             ui.horizontal(|ui| {
@@ -201,8 +204,8 @@ pub fn draw(
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Colours off?").strong());
-                if ui.button("Colour calibration...").clicked() {
+                ui.label(RichText::new("Colors off?").strong());
+                if ui.button("Color calibration...").clicked() {
                     actions.push(TabAction::OpenColorCalibration);
                 }
                 ui.label(RichText::new("correct the LEDs' color balance").color(INK_3).size(12.0));
@@ -210,34 +213,49 @@ pub fn draw(
 
             // Right column: Swatches + custom color picker
             let ui = &mut cols[1];
-            crate::ui::theme::section_heading(ui, "Swatches");
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                for &sw in SWATCHES {
-                    let c = Color32::from_rgb(sw[0], sw[1], sw[2]);
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), egui::Sense::click());
-                    ui.painter().rect_filled(rect, CornerRadius::same(7), c);
-                    ui.painter().rect_stroke(
-                        rect,
-                        CornerRadius::same(7),
-                        Stroke::new(1.0_f32, crate::ui::theme::BORDER_HI),
-                        egui::StrokeKind::Inside,
-                    );
-                    if resp.clicked() {
-                        draft.r = sw[0];
-                        draft.g = sw[1];
-                        draft.b = sw[2];
-                        draft.dirty = true;
-                        draft.update_hex_from_rgb();
-                    }
-                }
-            });
-
-            ui.add_space(14.0);
-            crate::ui::theme::section_heading(ui, "Custom Color");
-            ui.add_space(6.0);
-
             ui.add_enabled_ui(use_col, |ui| {
+                crate::ui::theme::section_heading(ui, "Swatches");
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    for &sw in SWATCHES {
+                        let c = Color32::from_rgb(sw[0], sw[1], sw[2]);
+                        let sense = if use_col {
+                            egui::Sense::click()
+                        } else {
+                            egui::Sense::hover()
+                        };
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), sense);
+                        let fill = if use_col { c } else { c.gamma_multiply(0.35) };
+                        ui.painter().rect_filled(rect, CornerRadius::same(7), fill);
+                        let selected_sw =
+                            use_col && [draft.r, draft.g, draft.b] == sw;
+                        ui.painter().rect_stroke(
+                            rect,
+                            CornerRadius::same(7),
+                            Stroke::new(
+                                if selected_sw { 2.0_f32 } else { 1.0_f32 },
+                                if selected_sw {
+                                    ACCENT
+                                } else {
+                                    crate::ui::theme::BORDER_HI
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        if use_col && resp.clicked() {
+                            draft.r = sw[0];
+                            draft.g = sw[1];
+                            draft.b = sw[2];
+                            draft.dirty = true;
+                            draft.update_hex_from_rgb();
+                        }
+                    }
+                });
+
+                ui.add_space(14.0);
+                crate::ui::theme::section_heading(ui, "Custom Color");
+                ui.add_space(6.0);
+
                 ui.horizontal(|ui| {
                     ui.label("Hex");
                     if ui
@@ -347,9 +365,9 @@ pub fn draw(
             let help_txt = if !use_col {
                 format!("{cur_name} generates its own colors. Pick 1. Customization to color keys individually.")
             } else if per_key {
-                "Per-key mode is on, so these colours are what you see.".to_string()
+                "Per-key mode is on, so these colors are what you see.".to_string()
             } else {
-                format!("Sets the colour {cur_name} runs in.")
+                format!("Sets the color {cur_name} runs in.")
             };
             ui.label(RichText::new(help_txt).color(INK_3).size(12.0));
         });

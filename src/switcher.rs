@@ -639,6 +639,7 @@ impl Switcher {
         // Route through the single-owner Sampler when attached so we never open
         // a second concurrent HID handle against the same interface.
         let res = if let Some(ref sampler) = self.sampler {
+            sampler.clear_preview();
             sampler.submit(run_on_kb)
         } else {
             let opts = OpenOptions {
@@ -648,33 +649,39 @@ impl Switcher {
             Mad68::open(opts).and_then(|mut kb| run_on_kb(&mut kb))
         };
 
-        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let ev = match res {
-            Ok((writes, note)) => {
-                Self::note_success(&mut s, now, &safe_name);
-                s.last_note = note.clone();
-                SwitchEvent {
-                    ok: true,
-                    app: current_app,
-                    profile: safe_name,
-                    writes,
-                    note,
+        let ev = {
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match res {
+                Ok((writes, note)) => {
+                    Self::note_success(&mut s, now, &safe_name);
+                    s.last_note = note.clone();
+                    SwitchEvent {
+                        ok: true,
+                        app: current_app,
+                        profile: safe_name,
+                        writes,
+                        note,
+                    }
                 }
-            }
-            Err(err) => {
-                let retry_in = Self::note_failure(&mut s, now);
-                let note = format!("apply failed: {err} (retry in {retry_in}s)");
-                s.last_note = note.clone();
-                SwitchEvent {
-                    ok: false,
-                    app: current_app,
-                    profile: safe_name,
-                    writes: 0,
-                    note,
+                Err(err) => {
+                    let retry_in = Self::note_failure(&mut s, now);
+                    let note = format!("apply failed: {err} (retry in {retry_in}s)");
+                    s.last_note = note.clone();
+                    SwitchEvent {
+                        ok: false,
+                        app: current_app,
+                        profile: safe_name,
+                        writes: 0,
+                        note,
+                    }
                 }
             }
         };
-        drop(s);
+        if ev.ok {
+            if let Some(ref sampler) = self.sampler {
+                sampler.set_active_profile(Some(ev.profile.clone()));
+            }
+        }
         self.log_event(&ev);
         ev
     }

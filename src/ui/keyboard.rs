@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::keycodes::cap_legend;
-use crate::profile::Profile;
+use crate::profile::{fit_key_colors, Profile};
 use crate::sampler::{FullConfig, Snapshot};
 use crate::ui::theme::{
     ACCENT, BORDER, CYAN, DANGER, GOOD, INK, INK_3, KEYCAP, KEYCAP_BEVEL, NESTED_BG, PANEL_BG,
@@ -414,6 +414,12 @@ fn draw_board_with_layout(
     let cap_round = CornerRadius::same((unit_px * 6.0 / 56.0).clamp(3.0, 6.0) as u8);
     let legend_font = FontId::proportional((unit_px * 11.5 / 56.0).max(8.0));
     let value_size = (unit_px * 10.0 / 56.0).max(7.5);
+    let rows_cnt = config.map(|c| c.rows).unwrap_or(5);
+    let fitted_colors: Option<Vec<[u8; 3]>> = if mode == BoardMode::Light {
+        profile.map(|p| fit_key_colors(p.key_colors.as_deref().unwrap_or(&[]), rows_cnt, cols))
+    } else {
+        None
+    };
 
     for (ri, row) in layout.iter().enumerate() {
         let mut x = board_rect.min.x + pad;
@@ -541,8 +547,7 @@ fn draw_board_with_layout(
                     }
                 }
                 BoardMode::Light => {
-                    if let Some(prof) = profile {
-                        let colors = prof.key_colors.as_deref().unwrap_or(&[]);
+                    if let Some(ref colors) = fitted_colors {
                         let col = colors.get(key_idx).copied().unwrap_or([0, 0, 0]);
                         let bar = Rect::from_min_max(
                             Pos2::new(face.left() + 3.0, face.bottom() - 6.0),

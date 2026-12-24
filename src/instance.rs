@@ -10,7 +10,7 @@ mod imp {
     use std::path::Path;
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
     use windows_sys::Win32::System::Threading::{
-        CreateEventW, SetEvent, WaitForSingleObject, INFINITE,
+        CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, ASFW_ANY,
@@ -21,19 +21,41 @@ mod imp {
     // SAFETY: an event handle may be waited on from any thread.
     unsafe impl Send for Instance {}
 
-    /// `None` if a copy is already running; with `show`, it is asked to appear.
-    pub fn claim(data_dir: &Path, show: bool) -> Option<Instance> {
+    pub(crate) fn event_name(data_dir: &Path) -> String {
         let canonical = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
-        let normalized = canonical
-            .to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase();
+        let raw = canonical.to_string_lossy().replace('/', "\\");
+        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        let normalized = stripped.trim_end_matches('\\').to_lowercase();
         let digest = Sha256::digest(normalized.as_bytes());
         let hash_hex = hex::encode(&digest[..8]);
-        let name: Vec<u16> = format!("Local\\MADlad-{hash_hex}\0")
+        format!("Local\\MADlad-{hash_hex}")
+    }
+
+    fn event_name_wide(data_dir: &Path) -> Vec<u16> {
+        format!("{}\0", event_name(data_dir))
             .encode_utf16()
-            .collect();
+            .collect()
+    }
+
+    /// Returns true if another MADlad instance already owns this data folder.
+    pub fn is_running(data_dir: &Path) -> bool {
+        let name = event_name_wide(data_dir);
+        // SAFETY: `name` is NUL-terminated and outlives the call.
+        unsafe {
+            let handle = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+            if handle.is_null() {
+                false
+            } else {
+                CloseHandle(handle);
+                true
+            }
+        }
+    }
+
+    /// `None` if a copy is already running; with `show`, it is asked to appear.
+    pub fn claim(data_dir: &Path, show: bool) -> Option<Instance> {
+        let _ = std::fs::create_dir_all(data_dir);
+        let name = event_name_wide(data_dir);
 
         // SAFETY: `name` is NUL-terminated and outlives the call.
         unsafe {
@@ -85,6 +107,10 @@ mod imp {
 mod imp {
     pub struct Instance;
 
+    pub fn is_running(_data_dir: &std::path::Path) -> bool {
+        false
+    }
+
     pub fn claim(_data_dir: &std::path::Path, _show: bool) -> Option<Instance> {
         Some(Instance)
     }
@@ -94,4 +120,6 @@ mod imp {
     }
 }
 
-pub use imp::claim;
+pub use imp::{claim, is_running};
+#[cfg(all(test, windows))]
+pub(crate) use imp::event_name;

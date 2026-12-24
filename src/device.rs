@@ -104,16 +104,31 @@ fn find_config_interface_with(
         .map(from_hidapi_info)
         .collect();
 
+    // Fall back to unlisted 0x373B boards exposing the vendor HID config interface
+    // so they can reach the read-only diagnostic / board-report flow.
+    if candidates.is_empty() && product_id.is_none() {
+        candidates = api
+            .device_list()
+            .filter(|d| {
+                d.vendor_id() == VENDOR_ID
+                    && d.usage_page() == USAGE_PAGE
+                    && d.usage() == USAGE
+                    && !devices::is_bootloader_pid(d.product_id())
+            })
+            .map(from_hidapi_info)
+            .collect();
+    }
+
     if candidates.is_empty() {
         if in_bootloader_with(api) {
             return Err(
-                "keyboard is in BOOTLOADER mode -- unplug and replug it to return to normal operation."
+                "Keyboard is in bootloader mode. Unplug and replug the USB cable to return to normal mode."
                     .to_string(),
             );
         }
         return Err(format!(
-            "no interface with usage page {:#06x} / usage {:#04x} for any known board on {:#06x}. Is the keyboard connected directly, rather than through a hub or KVM that filters HID?",
-            USAGE_PAGE, USAGE, VENDOR_ID
+            "No compatible Madlions keyboard found (VID {:#06x}, usage page {:#06x} / usage {:#04x}). Connect it directly rather than through a hub or KVM that filters HID, then click Re-scan.",
+            VENDOR_ID, USAGE_PAGE, USAGE
         ));
     }
 
@@ -296,6 +311,10 @@ impl Mad68 {
         self.protocol_version_cached == Some(KNOWN_PROTOCOL_VERSION)
     }
 
+    pub fn set_allow_unverified(&mut self, allow: bool) {
+        self.allow_unverified = allow;
+    }
+
     pub fn writes_allowed(&self) -> bool {
         (self.firmware_verified() && self.spec.verified) || self.allow_unverified
     }
@@ -420,7 +439,7 @@ impl Mad68 {
                 )
             };
             return Err(format!(
-                "Writing is locked because {}. To unlock it, open Settings and choose Enable writing.",
+                "Writing is locked because {}. Open the Device tab and choose Enable writing to unlock it.",
                 why
             ));
         }

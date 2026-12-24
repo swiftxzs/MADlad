@@ -12,7 +12,7 @@ use crate::ui::state::{
 };
 use crate::ui::tabs::other_settings;
 use crate::ui::theme::{
-    heading_font, mono, primary_btn, ACCENT, BORDER, DANGER, GOOD, INK, INK_3, NESTED_BG,
+    heading_font, mono, primary_btn_enabled, ACCENT, BORDER, DANGER, GOOD, INK, INK_3, NESTED_BG,
     ON_ACCENT, SIDEBAR_BG,
 };
 
@@ -135,10 +135,11 @@ fn rail_item(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> egui::Resp
         p.rect_filled(rect, CornerRadius::same(6), NESTED_BG);
     }
     if on {
-        p.rect_filled(
-            Rect::from_min_size(rect.left_top() + Vec2::new(0.0, 10.0), Vec2::new(3.0, 32.0)),
-            CornerRadius::same(1),
-            ACCENT,
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(6),
+            Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.65)),
+            egui::StrokeKind::Inside,
         );
     }
     let color = if on {
@@ -180,12 +181,14 @@ impl OpenMadApp {
             return;
         }
         self.tab_before_macros = self.tab;
-        self.macro_draft.steps = self
-            .config
-            .as_ref()
-            .and_then(|c| c.macros.get(self.macro_draft.selected_slot))
-            .cloned()
-            .unwrap_or_default();
+        if !self.macro_draft.dirty {
+            self.macro_draft.steps = self
+                .config
+                .as_ref()
+                .and_then(|c| c.macros.get(self.macro_draft.selected_slot))
+                .cloned()
+                .unwrap_or_default();
+        }
         self.hud_view = HudView::Macros;
         self.sel.clear();
         self.adv_edit = None;
@@ -385,8 +388,15 @@ impl OpenMadApp {
 
     /// Right-hand side of the profile bar, laid out right to left.
     fn profile_bar_controls(&mut self, ui: &mut egui::Ui) {
-        if primary_btn(ui, "Save to keyboard")
-            .on_hover_text("Save selected profile to keyboard onboard memory")
+        let has_profile = self.editing_name.is_some();
+        let save_tip = if has_profile {
+            "Save selected profile to keyboard onboard memory"
+        } else {
+            "Select or create a profile first"
+        };
+        if primary_btn_enabled(ui, has_profile, "Save to keyboard")
+            .on_hover_text(save_tip)
+            .on_disabled_hover_text(save_tip)
             .clicked()
         {
             if let Some(ref name) = self.editing_name {
@@ -399,8 +409,6 @@ impl OpenMadApp {
                     danger: false,
                     purpose: ConfirmPurpose::SaveOnboard(name.clone()),
                 };
-            } else {
-                self.toasts.push("pick a profile first", true);
             }
         }
         if ui
