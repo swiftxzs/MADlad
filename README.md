@@ -28,7 +28,7 @@ Native Rust + `egui` local driver and configurator for Madlions Hall-effect (mag
 - **Onboard keymap awareness**: Detects whether the active profile's saved keymap matches the keyboard, diffs mismatches key-by-key, and lets you explicitly **Apply to board** or **Capture from board**. Automatic profile switching never overwrites permanent keymap flash.
 
 ### Advanced Keys (Hall-Effect Bindings)
-- **Dynamic Key Stroke (DKS)**: 4-action multi-point travel bindings per slot with 10-bit press/hold/release stage matrix.
+- **Dynamic Key Stroke (DKS)**: 4-action multi-point travel bindings per slot with per-stage press/hold/release toggles.
 - **Mod-Tap (MT)**: Independent tap and hold keycodes with configurable hold threshold timer (`ms`).
 - **Rappy Snappy (RS)**: Compares two bound keys and prioritizes the deeper-pressed switch, with configurable actuation level and quick-trigger toggle.
 - **SOCD (Snap Tap)**: Opposing-key resolution modes (`SOCD`, last-input priority, key-1/key-2 priority, neutral) with layer-aware binding and confirmation before deleting bindings.
@@ -45,14 +45,14 @@ Native Rust + `egui` local driver and configurator for Madlions Hall-effect (mag
 - **Non-RGB mode**: Enable **App (Preferences) → Hide RGB lighting** to hide lighting tabs and pickers without erasing lighting data from saved profiles.
 
 ### Named Profiles & Automatic App Switching
-- **Profile management**: Create, rename, duplicate, delete, export (single or all-profile bundle), and import JSON profiles. Imported profiles automatically strip app-trigger rules so they never hijack another profile's app binding.
+- **Profile management**: Create, rename (including case-only renames on Windows), duplicate, delete, export (single or all-profile bundle as `MADlad-profiles.json`), and import JSON profiles (with `safe_profile_name`-compliant duplicate naming). Imported profiles automatically strip app-trigger rules so they never hijack another profile's app binding.
 - **Automatic foreground switching**: Bind any profile to one or more executables (supports `*` and `?` wildcards, case-insensitive) and/or window title substrings, or designate a fallback **Default** profile.
 - **Flash-friendly switching**: Profile switches write to volatile controller RAM (`FlashOp::Normal`) by default, avoiding unnecessary flash wear. Use **Save to board** to explicitly commit a profile to flash (uses a single `EraseAndWrite` on the final chunk of each bulk transfer).
 - **Onboard state tracking**: Tracks which profile is currently committed to flash (`onboard.json`) and keeps `switcher.json` synchronized on profile rename or delete.
 
 ### Backup, Restore & Board Diagnostics
 - **Full onboard backup**: Captures keymap, macros, bulk actuation/Rapid Trigger tables, advanced keys, DKS, lighting, and controller scalars into timestamped JSON files under `backups/`.
-- **Safe restore**: Verifies `backup_version`, `keymap.sha256`, `macros.sha256`, USB serial / product ID, matrix bounds, and travel ranges before previewing diffs and applying changes.
+- **Safe restore**: Verifies `backup_version`, `keymap.sha256`, `macros.sha256`, USB serial / product ID, matrix bounds, key-color lengths, and travel ranges before previewing diffs (with LED gain-quantization tolerance) and committing restored settings to onboard flash.
 - **Automatic emergency backup**: Factory reset (`ERASE` typed confirmation) automatically saves a restorable pre-reset snapshot to `backups/` before sending `EepromReset`.
 - **Board diagnostics**: Generates a JSON hardware report under `reports/` (with an optional volatile single-key write probe) and builds a pre-filled GitHub issue URL for adding or verifying new board models.
 
@@ -92,7 +92,7 @@ MADlad.exe [OPTIONS] [COMMAND]
 - `MADlad backup` — Capture a full read-only onboard backup JSON into `backups/`.
 - `MADlad restore <FILE> [--apply] [--force]` — Diff a backup JSON against the connected keyboard. Pass `--apply` to write changes; pass `--force` only if the device or backup lacks a USB serial number.
 
-> Quit the original Python OpenMAD before running `MADlad` so two drivers do not send competing HID packets to the same keyboard.
+> Quit any running `MADlad` tray instance (and the original Python OpenMAD) before running CLI `backup` or `restore`—MADlad checks its single-instance guard so two processes cannot send competing HID packets to the same keyboard.
 
 ---
 
@@ -107,7 +107,7 @@ MADlad.exe [OPTIONS] [COMMAND]
 
 ## Data Directory
 
-All user data lives in `%APPDATA%\OpenMAD` (compatible with upstream OpenMAD profiles and backups). Override with `OPENMAD_DATA_DIR`, or click **App (Preferences) → Open data folder**. Debug builds launched from a source checkout use the checkout directory.
+All user data lives in `%APPDATA%\OpenMAD` (compatible with upstream OpenMAD profiles and backups). Override with `MADLAD_DATA_DIR` (or legacy `OPENMAD_DATA_DIR`), or click **App (Preferences) → Open data folder**. Debug builds launched from a source checkout use the checkout directory.
 
 | Path | Purpose |
 |---|---|
@@ -126,7 +126,7 @@ All user data lives in `%APPDATA%\OpenMAD` (compatible with upstream OpenMAD pro
 ## Build, Test & Installer
 
 ### Requirements
-- Rust stable toolchain (MSVC target on Windows)
+- Rust `1.88+` stable toolchain (MSVC target on Windows)
 - Optional for MSI builds: WiX v5 (`dotnet tool install --global wix --version 5.0.2`)
 
 ### Build & Test
@@ -156,7 +156,7 @@ Uses `Inter` and `JetBrains Mono` if installed on the system or placed in a `fon
 
 ## Supported Keyboards
 
-Defined in [`src/devices.rs`](src/devices.rs) under USB VID `0x373B` (usage page `0xFF60`, usage `0x61`). Writing is allowed by default only on verified boards reporting protocol version `9`. Unverified or unlisted boards open read-only until unlocked under **Device** (or confirmed via a diagnostic board report).
+Defined in [`src/devices.rs`](src/devices.rs) under USB VID `0x373B` (usage page `0xFF60`, usage `0x61`). Writing is allowed by default only on verified boards reporting protocol version `9`. Unverified or unlisted `0x373B` boards open read-only so you can run a diagnostic board report or explicitly unlock/lock them live under **Device** without restarting.
 
 ---
 
