@@ -7,7 +7,7 @@
 #[cfg(windows)]
 mod imp {
     use sha2::{Digest, Sha256};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
     use windows_sys::Win32::System::Threading::{
         CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE,
@@ -21,8 +21,35 @@ mod imp {
     // SAFETY: an event handle may be waited on from any thread.
     unsafe impl Send for Instance {}
 
+    /// Canonicalize `path` even if leaf directories do not exist yet by
+    /// canonicalizing the deepest existing ancestor (resolving Windows 8.3
+    /// short names like `RUNNER~1` and junctions) and re-appending the tail.
+    fn canonicalize_best_effort(path: &Path) -> PathBuf {
+        if let Ok(c) = std::fs::canonicalize(path) {
+            return c;
+        }
+        let mut tail = Vec::new();
+        let mut cur = path;
+        while let Some(name) = cur.file_name() {
+            tail.push(name.to_os_string());
+            match cur.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => {
+                    cur = parent;
+                    if let Ok(mut base) = std::fs::canonicalize(cur) {
+                        for part in tail.into_iter().rev() {
+                            base.push(part);
+                        }
+                        return base;
+                    }
+                }
+                _ => break,
+            }
+        }
+        path.to_path_buf()
+    }
+
     pub(crate) fn event_name(data_dir: &Path) -> String {
-        let canonical = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        let canonical = canonicalize_best_effort(data_dir);
         let raw = canonical.to_string_lossy().replace('/', "\\");
         let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
         let normalized = stripped.trim_end_matches('\\').to_lowercase();
