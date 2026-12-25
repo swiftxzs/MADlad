@@ -1,130 +1,277 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="392" viewBox="0 62 1200 392" role="img" aria-labelledby="title desc">
-  <title id="title">MADlad · Native Hall-effect keyboard configurator</title>
-  <desc id="desc">Schematic illustrations of a magnetic Hall-effect switch with Rapid Trigger, a 4-layer keyboard matrix with SOCD, and automatic volatile RAM profile switching.</desc>
-  <style>
-    text {font-family: "Segoe UI", Arial, sans-serif; fill:#f0f6ff}
-    .mono {font: 17px Consolas, monospace; fill:#9ab4d6}
-    .small {font: 13px Consolas, monospace; fill:#9ab4d6}
-    .product {font-size:30px; font-weight:600}
-    .structure {stroke:#75dcff; stroke-width:2; fill:none; stroke-linejoin:round}
-    .fine {stroke:#4e6fa8; stroke-width:1.4; fill:none}
-    .bright {stroke:#e4f7ff; stroke-width:2.8; fill:none}
-    .hot {fill:#ffbf62; stroke:#ffbf62}
-    @media (prefers-reduced-motion:no-preference) {
-      #plunger {animation: press 3.6s ease-in-out infinite}
-      #flux {animation: pulse 3.6s ease-in-out infinite}
-      #keyhi {animation: keyhop 6s steps(4,end) infinite}
-      #packet {animation: sync 3.2s linear infinite}
-    }
-    @keyframes press {0%,100%{transform:translateY(0px)} 42%,58%{transform:translateY(34px)}}
-    @keyframes pulse {0%,100%{opacity:.3} 45%,55%{opacity:1}}
-    @keyframes keyhop {
-      0%{transform:translate(0px,0px)}
-      25%{transform:translate(46px,0px)}
-      50%{transform:translate(92px,0px)}
-      75%{transform:translate(46px,38px)}
-      100%{transform:translate(0px,0px)}
-    }
-    @keyframes sync {0%{transform:translateX(-64px);opacity:0} 15%,85%{opacity:1} 100%{transform:translateX(64px);opacity:0}}
-  </style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+  <title id="title">MADlad · Native Rust Hall-effect keyboard configurator</title>
+  <desc id="desc">Live cross-section of a magnetic Hall-effect switch with Rapid Trigger thresholds, a 65 percent WASD cluster demonstrating SOCD counter-strafing, and volatile RAM auto-switching with zero flash wear.</desc>
   <defs>
-    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
-      <path d="M0 24V0H24" stroke="#1b2945" fill="none"/>
+    <radialGradient id="yellowWash" cx="20%" cy="54%" r="42%">
+      <stop offset="0%" stop-color="#f5c400" stop-opacity="0.14"/>
+      <stop offset="60%" stop-color="#f5c400" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#111216" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="stemGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2a2f3d"/>
+      <stop offset="100%" stop-color="#1b1e28"/>
+    </linearGradient>
+    <linearGradient id="magnetGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f5c400"/>
+      <stop offset="50%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#eab308"/>
+    </linearGradient>
+    <pattern id="microGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1b1e26" stroke-width="0.8"/>
     </pattern>
+    <clipPath id="ramClip">
+      <rect x="640" y="302" width="248" height="30"/>
+    </clipPath>
+    <clipPath id="traceClip">
+      <rect x="920" y="96" width="224" height="148" rx="8"/>
+    </clipPath>
   </defs>
 
-  <rect y="62" width="1200" height="392" rx="18" fill="#090f20"/>
-  <rect y="96" width="1200" height="265" fill="url(#grid)"/>
-  <path stroke="#2b3d63" d="M0 361H1200M400 90V426M800 90V426"/>
+  <style>
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      fill: #f3f4f6;
+    }
+    .mono {
+      font-family: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .title { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; fill: #f5f6f8; }
+    .sub { font-size: 12.5px; fill: #9aa2b1; }
+    .dim { font-size: 11px; fill: #8b93a3; }
+    .kcap { fill: #1b1e27; stroke: #2c3140; stroke-width: 1.4; }
+    .kcap-sel { fill: #252214; stroke: #f5c400; stroke-width: 1.8; }
 
-  <g class="mono" style="letter-spacing:2px">
-    <text x="28" y="99" style="fill:#ffbf62">01 / HALL EFFECT</text>
-    <text x="428" y="99" style="fill:#ffbf62">02 / 4-LAYER MAP</text>
-    <text x="828" y="99" style="fill:#ffbf62">03 / AUTO-SWITCH</text>
+    @media (prefers-reduced-motion: no-preference) {
+      #switchStem {
+        animation: hallPress 4.4s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+      }
+      #fluxRings {
+        transform-origin: 236px 294px;
+        animation: fluxPulse 4.4s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+      }
+      #travelDot {
+        animation: hallPress 4.4s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+      }
+      #socdA {
+        animation: strafeA 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+      }
+      #socdD {
+        animation: strafeD 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+      }
+      #traceWave {
+        animation: waveScroll 4.4s linear infinite;
+      }
+      #ramPulse {
+        animation: ramSync 3.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+      }
+    }
+
+    @keyframes hallPress {
+      0%, 14% { transform: translateY(0px); }
+      38%, 50% { transform: translateY(44px); }
+      62% { transform: translateY(28px); }
+      74% { transform: translateY(42px); }
+      92%, 100% { transform: translateY(0px); }
+    }
+    @keyframes fluxPulse {
+      0%, 14% { opacity: 0.25; transform: scale(0.92); }
+      38%, 50% { opacity: 1; transform: scale(1.06); }
+      62% { opacity: 0.65; transform: scale(0.98); }
+      74% { opacity: 0.95; transform: scale(1.04); }
+      92%, 100% { opacity: 0.25; transform: scale(0.92); }
+    }
+    @keyframes strafeA {
+      0%, 44% { opacity: 1; }
+      50%, 94% { opacity: 0.14; }
+      100% { opacity: 1; }
+    }
+    @keyframes strafeD {
+      0%, 44% { opacity: 0.14; }
+      50%, 94% { opacity: 1; }
+      100% { opacity: 0.14; }
+    }
+    @keyframes waveScroll {
+      0% { transform: translateX(0px); }
+      100% { transform: translateX(-112px); }
+    }
+    @keyframes ramSync {
+      0% { transform: translateX(-34px); opacity: 0; }
+      14% { opacity: 1; }
+      82% { transform: translateX(210px); opacity: 1; }
+      94%, 100% { transform: translateX(228px); opacity: 0; }
+    }
+  </style>
+
+  <!-- Canvas -->
+  <rect width="1200" height="400" rx="18" fill="#111216"/>
+  <rect width="1200" height="400" rx="18" fill="url(#microGrid)"/>
+  <rect width="1200" height="400" rx="18" fill="url(#yellowWash)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="398.5" rx="17.25" fill="none" stroke="#262934" stroke-width="1.5"/>
+
+  <!-- Left Focal Panel: Hall-Effect Switch Cross-Section -->
+  <rect x="28" y="28" width="388" height="344" rx="14" fill="#16181f" stroke="#282c38" stroke-width="1.25"/>
+  <text x="52" y="62" class="title">Hall-Effect Rapid Trigger</text>
+  <text x="52" y="82" class="sub">0.01 mm step · independent press &amp; reset</text>
+
+  <!-- Travel Ruler (left side of switch) -->
+  <g transform="translate(64, 128)">
+    <line x1="0" y1="0" x2="0" y2="180" stroke="#313646" stroke-width="1.5"/>
+    <line x1="-5" y1="0" x2="5" y2="0" stroke="#6b7280" stroke-width="1.2"/>
+    <line x1="-5" y1="45" x2="5" y2="45" stroke="#f5c400" stroke-width="1.5"/>
+    <line x1="-5" y1="90" x2="5" y2="90" stroke="#38bdf8" stroke-width="1.5"/>
+    <line x1="-5" y1="180" x2="5" y2="180" stroke="#6b7280" stroke-width="1.2"/>
+
+    <text x="-12" y="4" text-anchor="end" class="mono dim">0.0</text>
+    <text x="-12" y="49" text-anchor="end" class="mono dim" style="fill:#f5c400">0.4</text>
+    <text x="-12" y="94" text-anchor="end" class="mono dim" style="fill:#38bdf8">RT</text>
+    <text x="-12" y="184" text-anchor="end" class="mono dim">4.0</text>
+
+    <!-- Threshold lines spanning switch -->
+    <line x1="8" y1="45" x2="318" y2="45" stroke="#f5c400" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="5 4"/>
+    <line x1="8" y1="90" x2="318" y2="90" stroke="#38bdf8" stroke-opacity="0.38" stroke-width="1.2" stroke-dasharray="4 4"/>
+
+    <!-- Live travel marker on ruler -->
+    <g id="travelDot">
+      <polygon points="4,0 13,-4.5 13,4.5" fill="#f5c400"/>
+    </g>
   </g>
 
-  <!-- Panel 1: Magnetic Switch + Rapid Trigger -->
-  <g transform="translate(200 130)">
-    <!-- Travel axis scale -->
-    <path class="fine" d="M-128 36V192M-134 36H-122M-134 114H-122M-134 192H-122"/>
-    <text x="-114" y="40" class="small">0.0mm</text>
-    <text x="-114" y="118" class="small" style="fill:#ffbf62">RT</text>
-    <text x="-114" y="196" class="small">4.0mm</text>
-    <!-- Actuation threshold line -->
-    <path d="M-76 114H126" stroke="#ffbf62" stroke-width="1.8" stroke-dasharray="6 5"/>
-    <!-- Switch housing -->
-    <path class="structure" d="M-54 96H54V186H-54Z" fill="#111d38" fill-opacity=".75"/>
-    <path class="fine" d="M-54 140H-70M54 140H70"/>
-    <!-- Animated plunger & magnet -->
-    <g id="plunger">
-      <rect x="-34" y="24" width="68" height="24" rx="5" fill="#1c3561" stroke="#c8f2ff" stroke-width="2"/>
-      <rect x="-12" y="48" width="24" height="58" rx="3" fill="#234878" stroke="#75dcff" stroke-width="2"/>
-      <rect x="-14" y="94" width="28" height="14" rx="2" fill="#ffbf62" stroke="#090f20" stroke-width="1.5"/>
-    </g>
-    <!-- Hall sensor IC at base -->
-    <rect x="-26" y="176" width="52" height="16" rx="3" fill="#132544" stroke="#75dcff" stroke-width="1.8"/>
-    <g id="flux" stroke="#ffbf62" fill="none" stroke-width="1.8">
-      <path d="M-36 164C-16 150 16 150 36 164"/>
-      <path d="M-24 172C-10 162 10 162 24 172"/>
-    </g>
-    <text x="74" y="110" class="small" style="fill:#ffbf62">0.10mm</text>
-  </g>
+  <!-- Switch Housing -->
+  <g>
+    <path d="M 164 202 L 308 202 L 308 312 L 164 312 Z" fill="#12141a" stroke="#383e50" stroke-width="1.8" stroke-linejoin="round"/>
+    <!-- Housing side rails -->
+    <line x1="150" y1="238" x2="164" y2="238" stroke="#383e50" stroke-width="2"/>
+    <line x1="308" y1="238" x2="322" y2="238" stroke="#383e50" stroke-width="2"/>
+    <!-- PCB base + Hall IC -->
+    <rect x="148" y="312" width="176" height="10" rx="2" fill="#1e222e" stroke="#303647"/>
+    <rect x="208" y="294" width="56" height="18" rx="3" fill="#1b2232" stroke="#38bdf8" stroke-width="1.6"/>
+    <text x="236" y="306.5" text-anchor="middle" class="mono" style="font-size:9.5px;fill:#38bdf8">HALL IC</text>
 
-  <!-- Panel 2: 65% Matrix & SOCD -->
-  <g transform="translate(460 156)">
-    <rect x="-10" y="-12" width="300" height="164" rx="12" fill="#101a34" stroke="#4e6fa8" stroke-width="2"/>
-    <!-- Row 1 -->
-    <g class="structure">
-      <rect x="6" y="4" width="38" height="30" rx="5"/><rect x="52" y="4" width="38" height="30" rx="5"/>
-      <rect x="98" y="4" width="38" height="30" rx="5"/><rect x="144" y="4" width="38" height="30" rx="5"/>
-      <rect x="190" y="4" width="38" height="30" rx="5"/><rect x="236" y="4" width="38" height="30" rx="5"/>
-      <!-- Row 2 (WASD) -->
-      <rect x="6" y="42" width="38" height="30" rx="5"/><rect x="52" y="42" width="38" height="30" rx="5"/>
-      <rect x="98" y="42" width="38" height="30" rx="5"/><rect x="144" y="42" width="38" height="30" rx="5"/>
-      <rect x="190" y="42" width="38" height="30" rx="5"/><rect x="236" y="42" width="38" height="30" rx="5"/>
-      <!-- Row 3 -->
-      <rect x="6" y="80" width="54" height="30" rx="5"/><rect x="68" y="80" width="38" height="30" rx="5"/>
-      <rect x="114" y="80" width="38" height="30" rx="5"/><rect x="160" y="80" width="38" height="30" rx="5"/>
-      <rect x="206" y="80" width="68" height="30" rx="5"/>
-      <!-- Row 4 Spacebar -->
-      <rect x="6" y="116" width="46" height="24" rx="5"/><rect x="60" y="116" width="146" height="24" rx="5"/>
-      <rect x="214" y="116" width="60" height="24" rx="5"/>
+    <!-- Magnetic Flux Arcs -->
+    <g id="fluxRings" fill="none" stroke="#f5c400" stroke-linecap="round">
+      <path d="M 196 286 C 216 266, 256 266, 276 286" stroke-width="1.8" stroke-opacity="0.85"/>
+      <path d="M 208 292 C 222 278, 250 278, 264 292" stroke-width="1.5" stroke-opacity="0.6"/>
     </g>
-    <!-- Animated active keycap highlight -->
-    <g id="keyhi">
-      <rect x="52" y="42" width="38" height="30" rx="5" fill="#ffbf62" fill-opacity=".35" stroke="#ffbf62" stroke-width="2.4"/>
-    </g>
-    <g class="small" text-anchor="middle">
-      <text x="71" y="24">W</text><text x="25" y="62">A</text><text x="71" y="62">S</text><text x="117" y="62">D</text>
-      <text x="244" y="133" style="fill:#ffbf62">FN</text>
+
+    <!-- Animated Stem + Keycap + Magnet -->
+    <g id="switchStem">
+      <!-- Sculpted keycap top -->
+      <path d="M 188 124 L 284 124 L 292 152 L 180 152 Z" fill="#232734" stroke="#e5e7eb" stroke-width="1.6" stroke-linejoin="round"/>
+      <line x1="194" y1="130" x2="278" y2="130" stroke="#f5c400" stroke-opacity="0.7" stroke-width="2" stroke-linecap="round"/>
+      <!-- Stem shaft -->
+      <rect x="222" y="152" width="28" height="72" rx="3" fill="url(#stemGrad)" stroke="#4c546b" stroke-width="1.5"/>
+      <!-- Magnet slug at base of stem -->
+      <rect x="218" y="214" width="36" height="18" rx="3" fill="url(#magnetGrad)" stroke="#111216" stroke-width="1.4"/>
+      <text x="236" y="226.5" text-anchor="middle" class="mono" style="font-size:9.5px;font-weight:700;fill:#111216">N / S</text>
     </g>
   </g>
 
-  <!-- Panel 3: Volatile RAM Auto-Switch -->
-  <g transform="translate(840 156)">
-    <!-- App Window Card -->
-    <rect x="8" y="14" width="116" height="122" rx="10" fill="#101b36" stroke="#75dcff" stroke-width="2"/>
-    <path class="fine" d="M8 38H124"/>
-    <circle cx="22" cy="26" r="3" fill="#ffbf62"/><circle cx="34" cy="26" r="3" fill="#75dcff"/><circle cx="46" cy="26" r="3" fill="#4e6fa8"/>
-    <rect x="20" y="52" width="92" height="22" rx="4" fill="#1c3561" stroke="#75dcff" stroke-width="1.4"/>
-    <text x="30" y="67" class="small">fps.exe</text>
-    <rect x="20" y="84" width="92" height="22" rx="4" fill="#111d38" stroke="#4e6fa8" stroke-width="1.2"/>
-    <text x="30" y="99" class="small">default</text>
-    <!-- Data link -->
-    <path class="fine" d="M124 75H216"/>
-    <g id="packet">
-      <rect x="158" y="68" width="24" height="14" rx="4" fill="#ffbf62"/>
-    </g>
-    <!-- Keyboard Controller RAM -->
-    <rect x="216" y="24" width="104" height="102" rx="10" fill="#101b36" stroke="#ffbf62" stroke-width="2"/>
-    <path class="fine" d="M232 10V24M256 10V24M280 10V24M304 10V24M232 126V140M256 126V140M280 126V140M304 126V140"/>
-    <text x="268" y="68" text-anchor="middle" class="mono" style="fill:#ffbf62">RAM</text>
-    <text x="268" y="92" text-anchor="middle" class="small">0 flash wear</text>
+  <!-- Bottom readout tags on left panel -->
+  <text x="52" y="350" class="mono dim" style="fill:#f5c400">↓ Press 0.15 mm</text>
+  <text x="392" y="350" text-anchor="end" class="mono dim" style="fill:#38bdf8">↑ Reset 0.15 mm</text>
+
+  <!-- Right Top Panel: 65% Cluster (SOCD) + Live Travel Trace -->
+  <rect x="436" y="28" width="736" height="232" rx="14" fill="#16181f" stroke="#282c38" stroke-width="1.25"/>
+  <text x="460" y="60" class="title" style="font-size:18px">65% Matrix · SOCD &amp; Live Travel</text>
+  <text x="1148" y="60" text-anchor="end" class="mono dim">4 layers · DKS · Mod-Tap · ISO fit</text>
+
+  <!-- Keycap Cluster (Left side of right top panel) -->
+  <g transform="translate(460, 84)">
+    <!-- Row 1: Q W E R T -->
+    <rect x="0" y="0" width="54" height="44" rx="6" class="kcap"/>
+    <text x="10" y="17" class="mono dim">Q</text><text x="10" y="35" class="mono dim">1.50</text>
+
+    <rect x="62" y="0" width="54" height="44" rx="6" class="kcap-sel"/>
+    <text x="72" y="17" class="mono" style="font-size:11.5px;font-weight:700;fill:#f5c400">W</text>
+    <text x="72" y="34" class="mono" style="font-size:10px;fill:#fde047">0.40</text>
+    <circle cx="106" cy="12" r="3" fill="#f5c400"/>
+
+    <rect x="124" y="0" width="54" height="44" rx="6" class="kcap"/>
+    <text x="134" y="17" class="mono dim">E</text><text x="134" y="35" class="mono dim">1.50</text>
+
+    <rect x="186" y="0" width="54" height="44" rx="6" class="kcap"/>
+    <text x="196" y="17" class="mono dim">R</text><text x="196" y="35" class="mono dim">1.50</text>
+
+    <rect x="248" y="0" width="54" height="44" rx="6" class="kcap"/>
+    <text x="258" y="17" class="mono dim">T</text><text x="258" y="35" class="mono dim">1.50</text>
+
+    <rect x="310" y="0" width="114" height="44" rx="6" class="kcap"/>
+    <text x="322" y="17" class="mono dim">Back</text><text x="322" y="35" class="mono dim">1.50</text>
+
+    <!-- Row 2: A S D F G Enter (A and D animated SOCD pair) -->
+    <rect x="14" y="52" width="54" height="44" rx="6" class="kcap-sel"/>
+    <rect id="socdA" x="14" y="52" width="54" height="44" rx="6" fill="#f5c400" fill-opacity="0.24" stroke="#f5c400" stroke-width="2"/>
+    <text x="24" y="69" class="mono" style="font-size:11.5px;font-weight:700;fill:#f5c400">A</text>
+    <text x="24" y="86" class="mono" style="font-size:10px;fill:#fde047">.15/.15</text>
+
+    <rect x="76" y="52" width="54" height="44" rx="6" class="kcap-sel"/>
+    <text x="86" y="69" class="mono" style="font-size:11.5px;font-weight:700;fill:#f5c400">S</text>
+    <text x="86" y="86" class="mono" style="font-size:10px;fill:#fde047">0.40</text>
+
+    <rect x="138" y="52" width="54" height="44" rx="6" class="kcap-sel"/>
+    <rect id="socdD" x="138" y="52" width="54" height="44" rx="6" fill="#f5c400" fill-opacity="0.24" stroke="#f5c400" stroke-width="2"/>
+    <text x="148" y="69" class="mono" style="font-size:11.5px;font-weight:700;fill:#f5c400">D</text>
+    <text x="148" y="86" class="mono" style="font-size:10px;fill:#fde047">.15/.15</text>
+
+    <rect x="200" y="52" width="54" height="44" rx="6" class="kcap"/>
+    <text x="210" y="69" class="mono dim">F</text><text x="210" y="87" class="mono dim">1.50</text>
+
+    <rect x="262" y="52" width="54" height="44" rx="6" class="kcap"/>
+    <text x="272" y="69" class="mono dim">G</text><text x="272" y="87" class="mono dim">1.50</text>
+
+    <rect x="324" y="52" width="100" height="44" rx="6" class="kcap"/>
+    <text x="336" y="69" class="mono dim">Enter</text><text x="336" y="87" class="mono dim">1.50</text>
+
+    <!-- Row 3: LShift Space Fn -->
+    <rect x="0" y="104" width="96" height="44" rx="6" class="kcap"/>
+    <text x="12" y="121" class="mono dim">LShift</text><text x="12" y="139" class="mono dim">1.50</text>
+
+    <rect x="104" y="104" width="212" height="44" rx="6" class="kcap"/>
+    <text x="116" y="121" class="mono dim">Space</text>
+    <text x="304" y="139" text-anchor="end" class="mono dim" style="fill:#f5c400">SOCD A ↔ D</text>
+
+    <rect x="324" y="104" width="46" height="44" rx="6" class="kcap"/>
+    <text x="334" y="121" class="mono dim" style="fill:#38bdf8">Fn1</text>
+
+    <rect x="378" y="104" width="46" height="44" rx="6" class="kcap"/>
+    <text x="388" y="121" class="mono dim">RCtl</text>
   </g>
 
-  <g text-anchor="middle">
-    <text x="200" y="401" class="product">Rapid Trigger</text><text x="200" y="430" class="mono">0.01 mm precision</text>
-    <text x="600" y="401" class="product">Keymap &amp; SOCD</text><text x="600" y="430" class="mono">4 layers · DKS · MT</text>
-    <text x="1000" y="401" class="product">Auto-Switch</text><text x="1000" y="430" class="mono">Volatile RAM sync</text>
+  <!-- Live Oscilloscope Travel Trace (Right side of right top panel) -->
+  <rect x="916" y="84" width="232" height="148" rx="10" fill="#111319" stroke="#252936"/>
+  <text x="930" y="104" class="mono dim">LIVE TRAVEL TRACE</text>
+  <line x1="924" y1="142" x2="1140" y2="142" stroke="#f5c400" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="924" y1="184" x2="1140" y2="184" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="4 4"/>
+  <g clip-path="url(#traceClip)">
+    <g id="traceWave">
+      <path d="M 916 118 L 946 118 C 956 118 960 198 972 198 C 984 198 988 152 998 152 C 1008 152 1012 192 1020 192 C 1028 192 1034 118 1044 118 L 1058 118 C 1068 118 1072 198 1084 198 C 1096 198 1100 152 1110 152 C 1120 152 1124 192 1132 192 C 1140 192 1146 118 1156 118 L 1170 118 C 1180 118 1184 198 1196 198 C 1208 198 1212 152 1222 152 C 1232 152 1236 192 1244 192 C 1252 192 1258 118 1268 118"
+            fill="none" stroke="#f5c400" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
   </g>
+  <text x="930" y="220" class="mono dim">ACT 0.40</text>
+  <text x="1136" y="220" text-anchor="end" class="mono dim" style="fill:#38bdf8">1000 Hz</text>
+
+  <!-- Right Bottom Panel: Volatile RAM Auto-Switch Strip -->
+  <rect x="436" y="276" width="736" height="96" rx="14" fill="#16181f" stroke="#282c38" stroke-width="1.25"/>
+  <!-- Foreground App Box -->
+  <rect x="456" y="294" width="180" height="60" rx="9" fill="#1c1f28" stroke="#2f3545"/>
+  <circle cx="472" cy="312" r="3.5" fill="#4ade80"/>
+  <text x="484" y="316" class="mono" style="font-size:12.5px;font-weight:600;fill:#f3f4f6">valorant.exe</text>
+  <text x="472" y="338" class="mono dim" style="font-size:10px">Auto-switch · Wake restore</text>
+
+  <!-- RAM Bus -->
+  <line x1="636" y1="324" x2="892" y2="324" stroke="#303647" stroke-width="1.6"/>
+  <text x="764" y="311" text-anchor="middle" class="mono dim" style="font-size:10.5px;fill:#f5c400">VOLATILE RAM SYNC</text>
+  <text x="764" y="346" text-anchor="middle" class="mono dim" style="font-size:10px">0 flash wear · full save on commit</text>
+  <g clip-path="url(#ramClip)">
+    <g id="ramPulse">
+      <rect x="646" y="318" width="38" height="12" rx="4" fill="#f5c400"/>
+    </g>
+  </g>
+
+  <!-- Controller RAM Chip -->
+  <rect x="892" y="294" width="260" height="60" rx="9" fill="#1c1f28" stroke="#f5c400" stroke-opacity="0.55"/>
+  <text x="910" y="319" class="mono" style="font-size:13px;font-weight:600;fill:#f5c400">DuckBread MCU RAM</text>
+  <text x="910" y="339" class="mono dim" style="font-size:10.5px">54 boards · 0x373B · single HID</text>
 </svg>
