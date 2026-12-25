@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/madlad-mark.svg" width="112" height="112" alt="MADlad — Native Rust configurator for Madlions Hall-effect keyboards" />
+  <img src="assets/icon.png" width="112" alt="MADlad — Native Rust configurator for Madlions Hall-effect keyboards" />
 </p>
 
 <h1 align="center">MADlad — Native Rust Configurator for Madlions HE Keyboards</h1>
