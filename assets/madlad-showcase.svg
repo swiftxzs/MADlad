@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="392" viewBox="0 62 1200 392" role="img" aria-labelledby="title desc">
+  <title id="title">MADlad · Native Hall-effect keyboard configurator</title>
+  <desc id="desc">Schematic illustrations of a magnetic Hall-effect switch with Rapid Trigger, a 4-layer keyboard matrix with SOCD, and automatic volatile RAM profile switching.</desc>
+  <style>
+    text {font-family: "Segoe UI", Arial, sans-serif; fill:#f0f6ff}
+    .mono {font: 17px Consolas, monospace; fill:#9ab4d6}
+    .small {font: 13px Consolas, monospace; fill:#9ab4d6}
+    .product {font-size:30px; font-weight:600}
+    .structure {stroke:#75dcff; stroke-width:2; fill:none; stroke-linejoin:round}
+    .fine {stroke:#4e6fa8; stroke-width:1.4; fill:none}
+    .bright {stroke:#e4f7ff; stroke-width:2.8; fill:none}
+    .hot {fill:#ffbf62; stroke:#ffbf62}
+    @media (prefers-reduced-motion:no-preference) {
+      #plunger {animation: press 3.6s ease-in-out infinite}
+      #flux {animation: pulse 3.6s ease-in-out infinite}
+      #keyhi {animation: keyhop 6s steps(4,end) infinite}
+      #packet {animation: sync 3.2s linear infinite}
+    }
+    @keyframes press {0%,100%{transform:translateY(0px)} 42%,58%{transform:translateY(34px)}}
+    @keyframes pulse {0%,100%{opacity:.3} 45%,55%{opacity:1}}
+    @keyframes keyhop {
+      0%{transform:translate(0px,0px)}
+      25%{transform:translate(46px,0px)}
+      50%{transform:translate(92px,0px)}
+      75%{transform:translate(46px,38px)}
+      100%{transform:translate(0px,0px)}
+    }
+    @keyframes sync {0%{transform:translateX(-64px);opacity:0} 15%,85%{opacity:1} 100%{transform:translateX(64px);opacity:0}}
+  </style>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 24V0H24" stroke="#1b2945" fill="none"/>
+    </pattern>
+  </defs>
+
+  <rect y="62" width="1200" height="392" rx="18" fill="#090f20"/>
+  <rect y="96" width="1200" height="265" fill="url(#grid)"/>
+  <path stroke="#2b3d63" d="M0 361H1200M400 90V426M800 90V426"/>
+
+  <g class="mono" style="letter-spacing:2px">
+    <text x="28" y="99" style="fill:#ffbf62">01 / HALL EFFECT</text>
+    <text x="428" y="99" style="fill:#ffbf62">02 / 4-LAYER MAP</text>
+    <text x="828" y="99" style="fill:#ffbf62">03 / AUTO-SWITCH</text>
+  </g>
+
+  <!-- Panel 1: Magnetic Switch + Rapid Trigger -->
+  <g transform="translate(200 130)">
+    <!-- Travel axis scale -->
+    <path class="fine" d="M-128 36V192M-134 36H-122M-134 114H-122M-134 192H-122"/>
+    <text x="-114" y="40" class="small">0.0mm</text>
+    <text x="-114" y="118" class="small" style="fill:#ffbf62">RT</text>
+    <text x="-114" y="196" class="small">4.0mm</text>
+    <!-- Actuation threshold line -->
+    <path d="M-76 114H126" stroke="#ffbf62" stroke-width="1.8" stroke-dasharray="6 5"/>
+    <!-- Switch housing -->
+    <path class="structure" d="M-54 96H54V186H-54Z" fill="#111d38" fill-opacity=".75"/>
+    <path class="fine" d="M-54 140H-70M54 140H70"/>
+    <!-- Animated plunger & magnet -->
+    <g id="plunger">
+      <rect x="-34" y="24" width="68" height="24" rx="5" fill="#1c3561" stroke="#c8f2ff" stroke-width="2"/>
+      <rect x="-12" y="48" width="24" height="58" rx="3" fill="#234878" stroke="#75dcff" stroke-width="2"/>
+      <rect x="-14" y="94" width="28" height="14" rx="2" fill="#ffbf62" stroke="#090f20" stroke-width="1.5"/>
+    </g>
+    <!-- Hall sensor IC at base -->
+    <rect x="-26" y="176" width="52" height="16" rx="3" fill="#132544" stroke="#75dcff" stroke-width="1.8"/>
+    <g id="flux" stroke="#ffbf62" fill="none" stroke-width="1.8">
+      <path d="M-36 164C-16 150 16 150 36 164"/>
+      <path d="M-24 172C-10 162 10 162 24 172"/>
+    </g>
+    <text x="74" y="110" class="small" style="fill:#ffbf62">0.10mm</text>
+  </g>
+
+  <!-- Panel 2: 65% Matrix & SOCD -->
+  <g transform="translate(460 156)">
+    <rect x="-10" y="-12" width="300" height="164" rx="12" fill="#101a34" stroke="#4e6fa8" stroke-width="2"/>
+    <!-- Row 1 -->
+    <g class="structure">
+      <rect x="6" y="4" width="38" height="30" rx="5"/><rect x="52" y="4" width="38" height="30" rx="5"/>
+      <rect x="98" y="4" width="38" height="30" rx="5"/><rect x="144" y="4" width="38" height="30" rx="5"/>
+      <rect x="190" y="4" width="38" height="30" rx="5"/><rect x="236" y="4" width="38" height="30" rx="5"/>
+      <!-- Row 2 (WASD) -->
+      <rect x="6" y="42" width="38" height="30" rx="5"/><rect x="52" y="42" width="38" height="30" rx="5"/>
+      <rect x="98" y="42" width="38" height="30" rx="5"/><rect x="144" y="42" width="38" height="30" rx="5"/>
+      <rect x="190" y="42" width="38" height="30" rx="5"/><rect x="236" y="42" width="38" height="30" rx="5"/>
+      <!-- Row 3 -->
+      <rect x="6" y="80" width="54" height="30" rx="5"/><rect x="68" y="80" width="38" height="30" rx="5"/>
+      <rect x="114" y="80" width="38" height="30" rx="5"/><rect x="160" y="80" width="38" height="30" rx="5"/>
+      <rect x="206" y="80" width="68" height="30" rx="5"/>
+      <!-- Row 4 Spacebar -->
+      <rect x="6" y="116" width="46" height="24" rx="5"/><rect x="60" y="116" width="146" height="24" rx="5"/>
+      <rect x="214" y="116" width="60" height="24" rx="5"/>
+    </g>
+    <!-- Animated active keycap highlight -->
+    <g id="keyhi">
+      <rect x="52" y="42" width="38" height="30" rx="5" fill="#ffbf62" fill-opacity=".35" stroke="#ffbf62" stroke-width="2.4"/>
+    </g>
+    <g class="small" text-anchor="middle">
+      <text x="71" y="24">W</text><text x="25" y="62">A</text><text x="71" y="62">S</text><text x="117" y="62">D</text>
+      <text x="244" y="133" style="fill:#ffbf62">FN</text>
+    </g>
+  </g>
+
+  <!-- Panel 3: Volatile RAM Auto-Switch -->
+  <g transform="translate(840 156)">
+    <!-- App Window Card -->
+    <rect x="8" y="14" width="116" height="122" rx="10" fill="#101b36" stroke="#75dcff" stroke-width="2"/>
+    <path class="fine" d="M8 38H124"/>
+    <circle cx="22" cy="26" r="3" fill="#ffbf62"/><circle cx="34" cy="26" r="3" fill="#75dcff"/><circle cx="46" cy="26" r="3" fill="#4e6fa8"/>
+    <rect x="20" y="52" width="92" height="22" rx="4" fill="#1c3561" stroke="#75dcff" stroke-width="1.4"/>
+    <text x="30" y="67" class="small">fps.exe</text>
+    <rect x="20" y="84" width="92" height="22" rx="4" fill="#111d38" stroke="#4e6fa8" stroke-width="1.2"/>
+    <text x="30" y="99" class="small">default</text>
+    <!-- Data link -->
+    <path class="fine" d="M124 75H216"/>
+    <g id="packet">
+      <rect x="158" y="68" width="24" height="14" rx="4" fill="#ffbf62"/>
+    </g>
+    <!-- Keyboard Controller RAM -->
+    <rect x="216" y="24" width="104" height="102" rx="10" fill="#101b36" stroke="#ffbf62" stroke-width="2"/>
+    <path class="fine" d="M232 10V24M256 10V24M280 10V24M304 10V24M232 126V140M256 126V140M280 126V140M304 126V140"/>
+    <text x="268" y="68" text-anchor="middle" class="mono" style="fill:#ffbf62">RAM</text>
+    <text x="268" y="92" text-anchor="middle" class="small">0 flash wear</text>
+  </g>
+
+  <g text-anchor="middle">
+    <text x="200" y="401" class="product">Rapid Trigger</text><text x="200" y="430" class="mono">0.01 mm precision</text>
+    <text x="600" y="401" class="product">Keymap &amp; SOCD</text><text x="600" y="430" class="mono">4 layers · DKS · MT</text>
+    <text x="1000" y="401" class="product">Auto-Switch</text><text x="1000" y="430" class="mono">Volatile RAM sync</text>
+  </g>
+</svg>
