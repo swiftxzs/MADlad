@@ -137,16 +137,16 @@ fn rail_item(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> egui::Resp
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click());
     let p = ui.painter();
-    if on || resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(6), NESTED_BG);
-    }
     if on {
+        p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(0x2B, 0x26, 0x16));
         p.rect_stroke(
             rect,
             CornerRadius::same(6),
-            Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.65)),
+            Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.55)),
             egui::StrokeKind::Inside,
         );
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(6), NESTED_BG);
     }
     let color = if on {
         ACCENT

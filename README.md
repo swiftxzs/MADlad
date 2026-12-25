@@ -28,7 +28,9 @@
   <a href="#documentation">Docs</a>
 </p>
 
-![Schematic illustrations of a magnetic Hall-effect switch with Rapid Trigger, a 4-layer keyboard matrix with SOCD, and automatic volatile RAM profile switching](assets/madlad-showcase.svg)
+<p align="center">
+  <img src="assets/madlad-demo.gif" alt="Animated showcase of MADlad: magnetic Hall-effect switch Rapid Trigger cross-section, 65% SOCD counter-strafing matrix with 1000 Hz live travel trace, and volatile RAM auto-switching with zero flash wear" />
+</p>
 
 **MADlad** is an open-source, local Windows configurator for **Madlions Hall-effect (magnetic switch) keyboards** built in **Rust + `egui`**. It runs in a single native window with **no browser, no local web server, no background telemetry, and no network access**.
 
@@ -153,6 +155,7 @@ Compatible with upstream OpenMAD profiles and backups. Override via `MADLAD_DATA
 | I want to… | Open |
 | --- | --- |
 | Download the latest Windows `.msi` or portable `.exe` | [GitHub Releases](https://github.com/swiftxzs/MADlad/releases/latest) |
+| Read the product brief &amp; design system tokens | [PRODUCT.md](PRODUCT.md) · [DESIGN.md](DESIGN.md) |
 | Check supported USB PIDs & board definitions | [`src/devices.rs`](src/devices.rs) |
 | Report a bug, request a board, or contribute | [Issues](https://github.com/swiftxzs/MADlad/issues/new/choose) · [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Inspect CI builds & test runs | [GitHub Actions](https://github.com/swiftxzs/MADlad/actions) |

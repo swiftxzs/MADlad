@@ -473,11 +473,14 @@ pub fn draw(
                     ui.add_space(8.0);
 
                     ui.horizontal(|ui| {
-                        crate::ui::theme::section_heading(ui, "Dead zones");
-                        ui.label(
-                            mono(format!("top {dead_top:.2}  bottom {dead_bottom:.2} mm"), 12.0)
-                                .color(INK_2),
-                        );
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            crate::ui::theme::section_heading(ui, "Dead zones");
+                            ui.label(
+                                mono(format!("top {dead_top:.2}  bottom {dead_bottom:.2} mm"), 12.0)
+                                    .color(INK_2),
+                            );
+                        });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("Edit...").clicked() {
                                 actions.push(TabAction::OpenDeadZoneModal);
